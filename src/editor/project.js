@@ -373,6 +373,8 @@ export function parseProject(data) {
   project.problem = String(data.problem ?? '');
   // La conversación con Rango se revisa al abrirla; aquí solo se copia si tiene forma de objeto.
   project.chat = data.chat && typeof data.chat === 'object' ? JSON.parse(JSON.stringify(data.chat)) : null;
+  // Ajustes y precios de la cotización: se limpian al leerlos (settingsOf en cotizacion.js).
+  if (data.quote && typeof data.quote === 'object') project.quote = JSON.parse(JSON.stringify(data.quote));
   if (data.tutorial && typeof data.tutorial.id === 'string') project.tutorial = { id: data.tutorial.id, step: Math.max(0, Math.round(Number(data.tutorial.step) || 0)) };
   project.created = String(data.created ?? project.created);
   project.updated = String(data.updated ?? project.updated);

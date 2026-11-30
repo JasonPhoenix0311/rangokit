@@ -19,6 +19,7 @@ const MODULES = [
   'src/editor/calc.js',
   'src/editor/learn.js',
   'src/editor/project.js',
+  'src/editor/cotizacion.js',
   'src/editor/arduino.js',
   'src/editor/rango.js',
   'src/editor/web.js',

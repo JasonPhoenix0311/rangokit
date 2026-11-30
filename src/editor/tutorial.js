@@ -19,7 +19,10 @@ const run = () => ({ kind: 'run' });
 const act = (as, text, test, focus) => ({ kind: 'act', as, text, test, focus });
 const env = (key, value, text, test) => ({ kind: 'env', key, value, text, test });
 const view3d = () => ({ kind: '3d' });
+const quote = (text) => ({ kind: 'quote', text });
 
+// audience: 'empresa' agrupa las prácticas para organizaciones que verifican un sistema antes de
+// instalarlo; los demás tutoriales son de aprendizaje, uno por cada tipo de sistema.
 export const TUTORIALS = [
   {
     id: 'tut-neumatica',
@@ -161,6 +164,43 @@ export const TUTORIALS = [
   },
 ];
 
+// ── Prácticas para empresas: verificar el sistema completo antes de comprarlo e instalarlo ──
+const MODULOS_I2C = [['oled', 'Pantalla'], ['rtc', 'Reloj'], ['teclado', 'Teclado']];
+TUTORIALS.push({
+  id: 'tut-reloj-checador',
+  system: 'arduino',
+  audience: 'empresa',
+  title: 'Reloj checador con huella, teclado y pantalla',
+  goal: 'Arma el reloj checador con huella, teclado, pantalla y reloj; comprueba que reconoce a un empleado, rechaza una huella no registrada y lee el teclado, y revisa cuánto cuesta.',
+  context: 'Para empresas que van a instalar un control de asistencia: prueba el cableado y el funcionamiento en la simulación y obtén la cotización de los componentes antes de comprar.',
+  steps: [
+    add('mcu', 'esp32-s3-supermini', [360, 140], 'Es el cerebro del reloj checador. Trabaja a 3.3 V.'),
+    add('huella', 'huella-serial', [40, 330], 'Lee la huella del empleado y manda su número por serie.'),
+    add('oled', 'oled-i2c', [640, 20], 'Muestra la hora, la fecha, la huella y la tecla.'),
+    add('rtc', 'rtc-ds3231', [660, 200], 'Guarda la hora aunque se vaya la luz, gracias a su pila.'),
+    add('teclado', 'teclado-4x4-i2c', [660, 320], 'Para checar con número de empleado y PIN si la huella falla.'),
+    wire(['huella', 'VCC'], ['mcu', '3V3'], 'El lector se alimenta con 3.3 V: a 5 V se daña.'),
+    wire(['huella', 'GND'], ['mcu', 'GND']),
+    wire(['huella', 'TX'], ['mcu', 'G5'], 'Lo que el lector transmite (TX) lo recibe la placa.'),
+    wire(['huella', 'RX'], ['mcu', 'G6']),
+    wire(['huella', 'WAKEUP'], ['mcu', 'G4'], 'Avisa a la placa que hay un dedo en el sensor.'),
+    ...MODULOS_I2C.flatMap(([as, nombre]) => [
+      wire([as, 'VCC'], ['mcu', '3V3'], `${nombre}: alimentación de 3.3 V.`),
+      wire([as, 'GND'], ['mcu', 'GND']),
+      wire([as, 'SDA'], ['mcu', 'G8'], 'El bus I2C es uno solo: todos los SDA van a G8.'),
+      wire([as, 'SCL'], ['mcu', 'G9'], 'Y todos los SCL a G9.'),
+    ]),
+    wire(['teclado', 'INT'], ['mcu', 'G7'], 'Avisa a la placa que se presionó una tecla.'),
+    review(),
+    run(),
+    act('oled', 'Un empleado registrado pone su dedo: en la pestaña Ejecución, escribe 7 en el lector de huella. La pantalla debe mostrar «Huella: 7».', (s) => (s.text ?? []).some((l) => /Huella: 7\b/.test(l)), 'huella'),
+    act('oled', 'Ahora alguien que no está registrado: escribe ? en el lector de huella. La pantalla debe mostrar «Huella: ?».', (s) => (s.text ?? []).some((l) => /Huella: \?/.test(l)), 'huella'),
+    act('oled', 'Si la huella falla, el empleado usa el teclado: presiona la tecla 5 en la pestaña Ejecución. La pantalla debe mostrar «Tecla: 5».', (s) => (s.text ?? []).some((l) => /Tecla: 5\b/.test(l)), 'teclado'),
+    quote('Abre la pestaña Cotización: verás cuánto cuestan los componentes, los consumibles, la mano de obra y el precio para el cliente. Ajusta los precios a los de tu proveedor.'),
+    view3d(),
+  ],
+});
+
 export const tutorialOf = (id) => TUTORIALS.find((t) => t.id === id) ?? null;
 
 // ── Alias: el n-ésimo componente de su tipo, en el orden en que se agregaron ──
@@ -210,6 +250,7 @@ export function stepText(tutorial, step, project) {
     case 'run': return { title: 'Ejecuta la simulación', body: 'Pulsa ▶ Ejecutar en la barra de arriba. Los cables con tensión, el aire y la energía se van a colorear.' };
     case 'act': return { title: 'Prueba que funcione', body: step.text };
     case 'env': return { title: 'Cambia el ambiente', body: step.text };
+    case 'quote': return { title: 'Revisa la cotización', body: step.text };
     case '3d': return { title: 'Míralo en 3D', body: 'Pulsa el botón 3D de la barra de arriba para ver el mismo proyecto funcionando en una mesa de trabajo. Arrastra para girar la cámara y usa la rueda para acercarte.' };
     default: return { title: '', body: '' };
   }
@@ -222,7 +263,7 @@ function linked(project, a, b) {
   return netOf(nets(project, pa.kind), { c: a.c.id, p: a.p }).has(`${b.c.id}:${b.p}`);
 }
 
-/** ¿Se cumple el paso? ctx: { project, sim, view, mode3d, errors }. */
+/** ¿Se cumple el paso? ctx: { project, sim, view, mode3d, errors, quoteSeen }. */
 export function stepDone(tutorial, step, ctx) {
   const { project } = ctx;
   const c = (as) => find(tutorial, project, as);
@@ -249,6 +290,7 @@ export function stepDone(tutorial, step, ctx) {
       return Boolean(ctx.sim && part && step.test(part));
     }
     case 'env': return Boolean(ctx.sim?.env && step.test(ctx.sim.env));
+    case 'quote': return Boolean(ctx.quoteSeen);
     case '3d': return Boolean(ctx.mode3d);
     default: return false;
   }
@@ -317,6 +359,7 @@ export function stepTarget(tutorial, step, project) {
     case 'run': return { selector: '#ed-run' };
     case 'act': return { component: find(tutorial, project, step.focus ?? step.as)?.id };
     case 'env': return { selector: `input[data-env="${step.key}"]` };
+    case 'quote': return { selector: '#tab-cotizacion' };
     case '3d': return { selector: '#ed-v3d' };
     default: return {};
   }

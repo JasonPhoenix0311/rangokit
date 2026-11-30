@@ -705,6 +705,34 @@ textarea {
 .run-controls .serial-msg { flex: 1 1 100%; margin: 0; font-size: 13px; min-height: 1.2em; }
 .run-controls .serial-msg.ok { color: var(--ok); font-weight: 600; }
 .run-controls .serial-msg.warn, .run-controls .serial-msg.fail { color: var(--fault); font-weight: 600; }
+
+/* Prácticas para empresas */
+.tutorials.empresa .tutorial-list li { border-left: 3px solid var(--ok); }
+
+/* Cotización */
+.quote { display: grid; gap: 12px; }
+.quote-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.quote-kpis div { display: grid; gap: 2px; padding: 10px; background: var(--sheet); border: 1px solid var(--line); }
+.quote-kpis span { font-size: 12px; color: var(--muted); }
+.quote-kpis b { font-family: var(--mono); font-size: 17px; font-variant-numeric: tabular-nums; }
+.quote-kpis small { font-size: 11px; color: var(--muted); }
+.quote-table-wrap { overflow-x: auto; }
+.quote-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.quote-table th { text-align: left; font-weight: 600; font-size: 12px; color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.quote-table td { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.quote-table td small { display: block; font-size: 11px; color: var(--muted); }
+.quote-table td small.warn { color: var(--fault); }
+.quote-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.quote-table input { width: 68px; text-align: right; font: inherit; padding: 4px 6px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
+.quote-table input.edited { border-color: var(--ink); font-weight: 600; }
+.quote-sub { font-family: var(--display); font-weight: 600; font-size: 16px; }
+.quote-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.quote-field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.quote-field span { display: flex; align-items: center; gap: 4px; color: var(--ink); }
+.quote-field input { width: 100%; min-width: 0; font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
+.quote-sum { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; }
+.quote-sum dd { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.quote-sum .strong { font-weight: 700; padding-top: 4px; border-top: 1px solid var(--line); }
 </style>
 
 <div class="app">
@@ -832,6 +860,7 @@ const FEATURES = Object.freeze({
   practicas: { name: 'Prácticas guiadas', available: true },
   'pistas-reglas': { name: 'Pistas graduales por reglas', available: true },
   'proyectos-libres': { name: 'Editor de proyectos libres (beta)', available: true },
+  cotizacion: { name: 'Cotización de cada sistema con sus componentes, mano de obra y utilidad', available: true },
   'practica-asignada': { name: 'Hacer y entregar las prácticas que deja tu docente', available: false },
   'tutor-ia': { name: 'Tutor con IA que explica los hallazgos del simulador', available: false },
   reportes: { name: 'Reportes de tu avance', available: false },
@@ -852,9 +881,10 @@ const FEATURES = Object.freeze({
 
 // Siempre gratis, con o sin cuenta y con cualquier plan. Incluye hacer y entregar
 // lo que deja un docente: ningún estudiante paga por una práctica asignada.
-const ALWAYS_FREE = Object.freeze(['simulador', 'practicas', 'pistas-reglas', 'proyectos-libres', 'practica-asignada']);
+// La cotización también: ver cuánto cuesta un sistema es parte de aprender a diseñarlo.
+const ALWAYS_FREE = Object.freeze(['simulador', 'practicas', 'pistas-reglas', 'proyectos-libres', 'cotizacion', 'practica-asignada']);
 
-const STUDENT_FREE = ['simulador', 'practicas', 'pistas-reglas', 'proyectos-libres', 'practica-asignada'];
+const STUDENT_FREE = ['simulador', 'practicas', 'pistas-reglas', 'proyectos-libres', 'cotizacion', 'practica-asignada'];
 const TEACHER_FREE = [...STUDENT_FREE, 'un-grupo', 'asignar-practicas', 'resultados-basicos'];
 
 // price: monto en pesos mexicanos; priceMax para un rango; null cuando se cotiza.
@@ -3797,6 +3827,8 @@ function parseProject(data) {
   project.problem = String(data.problem ?? '');
   // La conversación con Rango se revisa al abrirla; aquí solo se copia si tiene forma de objeto.
   project.chat = data.chat && typeof data.chat === 'object' ? JSON.parse(JSON.stringify(data.chat)) : null;
+  // Ajustes y precios de la cotización: se limpian al leerlos (settingsOf en cotizacion.js).
+  if (data.quote && typeof data.quote === 'object') project.quote = JSON.parse(JSON.stringify(data.quote));
   if (data.tutorial && typeof data.tutorial.id === 'string') project.tutorial = { id: data.tutorial.id, step: Math.max(0, Math.round(Number(data.tutorial.step) || 0)) };
   project.created = String(data.created ?? project.created);
   project.updated = String(data.updated ?? project.updated);
@@ -3820,6 +3852,262 @@ function parseProject(data) {
 }
 
 return { PROJECT_VERSION, createProject, nextLabel, addComponent, removeComponent, keyOf, connect, removeLink, internalEdges, nets, netOf, members, reviewWiring, netVolts, parseProject };
+})();
+modules['src/editor/cotizacion.js'] = (() => {
+// Cotización de un proyecto: cuánto cuestan sus componentes finales y cuánto cobrar por instalarlo.
+//
+// Sin DOM. Los precios son referencias aproximadas del mercado mexicano, en pesos y sin IVA. Cambian
+// por marca, proveedor y volumen, así que la interfaz los muestra como referencia y cada proyecto puede
+// reemplazarlos (project.quote.prices). Nada de esto sale del navegador.
+const { CATALOG, definition, param } = modules['src/editor/catalog.js'];
+
+const PRICES_DATE = 'noviembre de 2026';
+const QUOTE_NOTICE = `Precios de referencia aproximados en pesos mexicanos, sin IVA (${PRICES_DATE}). `
+  + 'Cambian por marca, proveedor y volumen: confírmalos con tu proveedor antes de cotizar a un cliente.';
+const IVA = 0.16;
+
+// kind: 'compra' se compra e instala; 'prototipo' solo sirve para probar en la mesa y no va en la
+// instalación final; 'entorno' ya existe en el sitio (un río, la red de CFE, el consumo de una casa).
+// price: precio por pieza. per: precio que depende de un parámetro del componente
+// (base + rate × valor del parámetro), redondeado a 10 pesos.
+const c = (price, note = '') => ({ kind: 'compra', price, note });
+const per = (key, rate, base = 0, note = '') => ({ kind: 'compra', per: { key, rate, base }, note });
+const proto = (price, note) => ({ kind: 'prototipo', price, note });
+const entorno = (note) => ({ kind: 'entorno', price: 0, note });
+
+const PRICES = Object.freeze({
+  // Neumática (marcas genéricas; las de primera marca cuestan de 2 a 4 veces más)
+  'fuente-aire': c(1100, 'Unidad de mantenimiento 1/4" con filtro, regulador y manómetro'),
+  'cilindro-se': c(750, 'Ø20 mm, carrera de 100 mm'),
+  'cilindro-de': c(1300, 'ISO Ø32 mm, carrera de 100 mm'),
+  'valvula-32-boton': c(550),
+  'valvula-32-rodillo': c(600),
+  'valvula-52-palanca': c(700),
+  'valvula-32-sol': c(750, 'Bobina de 24 V DC'),
+  'valvula-52-mono': c(950, 'Bobina de 24 V DC'),
+  'valvula-52-bi': c(1250, 'Dos bobinas de 24 V DC'),
+  reguladora: c(220),
+  // Mando eléctrico de 24 V
+  'fuente-24': c(650, '24 V DC, 2.5 A, para riel DIN'),
+  'pulsador-na': c(90, 'Botón de 22 mm'),
+  'pulsador-nc': c(90, 'Botón de 22 mm'),
+  'paro-emergencia': c(160, 'Hongo de 22 mm con enclavamiento'),
+  'final-carrera': c(180),
+  'sensor-magnetico': c(280, 'Para ranura de cilindro'),
+  'sensor-inductivo': c(380, 'M12, PNP, 3 hilos'),
+  'rele-24': c(220, 'Con base para riel DIN'),
+  lampara: c(70, 'Piloto de 22 mm'),
+  contactor: c(450, '9 A, bobina de 24 V'),
+  'interruptor-potencia': c(160, '1 polo, 16 A'),
+  ssr: c(280, '25 A'),
+  // Arduino, ESP32 y electrónica
+  'arduino-uno': c(230, 'Compatible; el original cuesta alrededor de $650'),
+  'esp32-s3-supermini': c(140),
+  'modulo-rele': c(45),
+  optoacoplador: c(60),
+  led: c(4),
+  'led-solo': c(2),
+  resistencia: c(1),
+  potenciometro: c(12),
+  'boton-tactil': c(2),
+  interruptor: c(25),
+  zumbador: c(15),
+  'sensor-luz': c(5),
+  'sensor-temperatura': c(45),
+  'transistor-npn': c(3),
+  'motor-dc': c(25),
+  'led-rgb': c(6),
+  'display-7seg': c(12),
+  joystick: c(45),
+  'sensor-inclinacion': c(15),
+  'sensor-pir': c(35, 'HC-SR501'),
+  'sensor-obstaculo': c(25, 'Módulo infrarrojo'),
+  'sensor-sonido': c(30, 'Módulo con micrófono'),
+  'sensor-llama': c(25),
+  'sensor-hall': c(25),
+  'sensor-agua': c(20),
+  'sensor-humedad-suelo': c(25),
+  'sensor-termistor': c(20, 'Módulo con termistor NTC'),
+  servo: c(55, 'SG90'),
+  ultrasonico: c(40, 'HC-SR04'),
+  'lcd-i2c': c(110, '16×2 con módulo I2C'),
+  'oled-i2c': c(130, '1.3", SH1106'),
+  'teclado-4x4-i2c': c(90, 'Teclado de membrana y módulo PCF8574'),
+  'rtc-ds3231': c(75, 'Con pila CR2032'),
+  'huella-serial': c(420, 'R503'),
+  protoboard: proto(60, 'Para probar en la mesa; en la instalación se usa placa soldada o borneras'),
+  'fuente-5': proto(45, 'Fuente de protoboard; en la instalación se usa una fuente fija'),
+  // Energías renovables, mecánica e hidráulica
+  'panel-solar': per('watts', 5, 0, 'Monocristalino, por watt pico'),
+  aerogenerador: per('watts', 12, 0, 'Por watt nominal, sin torre'),
+  'rotor-eolico': per('radio', 2500, 1500, 'Aspas y eje, según el radio'),
+  'turbina-hidraulica': per('caudal', 400, 8000, 'Pelton, según el caudal de diseño'),
+  generador: per('watts', 2.5, 1500),
+  'controlador-carga': per('watts', 2, 500, 'MPPT'),
+  bateria: per('capacidad', 4, 0, 'LiFePO4, por Wh; las de plomo-ácido cuestan cerca de la mitad'),
+  inversor: per('watts', 2.5, 0, 'Onda senoidal pura'),
+  multiplicadora: c(3500),
+  'motor-ca': per('watts', 3.6, 800),
+  'motor-cd': per('watts', 4.7, 400),
+  bomba: per('watts', 3.2, 600),
+  compresor: per('watts', 5, 1000, 'Cabezal de compresor accionado por eje'),
+  tanque: per('capacidad', 2.3, 0, 'Tinaco, por litro; sin torre ni base'),
+  'valvula-agua': c(180),
+  flotador: c(180),
+  'foco-ca': per('watts', 0.75, 0, 'Focos LED, según la potencia total'),
+  'lampara-cd': per('watts', 7.5, 0),
+  rio: entorno('Recurso del sitio: no se compra'),
+  'red-electrica': entorno('Contrato con CFE: no se cotiza aquí'),
+  cisterna: entorno('Se considera existente en el sitio'),
+  riego: entorno('Es el consumo de agua: no se compra'),
+  'carga-casa': entorno('Es el consumo de la casa: no se compra'),
+});
+
+// Valores con los que empieza la cotización de un proyecto. Todos se pueden cambiar.
+const DEFAULT_SETTINGS = Object.freeze({
+  consumibles: 10, // % de los materiales para cables, mangueras, conectores, tornillería y gabinete
+  horas: null, // horas de armado e instalación; null = estimadas con el tamaño del proyecto
+  tarifa: 250, // pesos por hora de técnico
+  utilidad: 30, // % sobre el costo
+});
+
+const LIMITS = { consumibles: [0, 200], horas: [0, 10000], tarifa: [0, 100000], utilidad: [0, 500] };
+const round10 = (n) => Math.round(n / 10) * 10;
+const money = (n) => Math.round(n * 100) / 100;
+const clamp = (n, [lo, hi]) => Math.min(hi, Math.max(lo, n));
+
+/** Ajustes de cotización de un proyecto, limpios y con valores por omisión. */
+function settingsOf(project) {
+  const saved = project?.quote && typeof project.quote === 'object' ? project.quote : {};
+  const out = { ...DEFAULT_SETTINGS, prices: {} };
+  for (const key of Object.keys(LIMITS)) {
+    if (key === 'horas' && (saved.horas === null || saved.horas === undefined || saved.horas === '')) continue;
+    const value = Number(saved[key]);
+    if (Number.isFinite(value)) out[key] = clamp(value, LIMITS[key]);
+  }
+  for (const [key, value] of Object.entries(saved.prices && typeof saved.prices === 'object' ? saved.prices : {})) {
+    const n = Number(value);
+    if (Number.isFinite(n) && n >= 0) out.prices[String(key)] = money(n);
+  }
+  return out;
+}
+
+/** Guarda un ajuste en el proyecto (horas vacías regresa a la estimación automática). */
+function setSetting(project, key, value) {
+  if (!(key in LIMITS)) throw new Error(`Ajuste desconocido: ${key}`);
+  project.quote = project.quote && typeof project.quote === 'object' ? project.quote : {};
+  if (key === 'horas' && (value === '' || value === null || value === undefined)) project.quote.horas = null;
+  else project.quote[key] = clamp(Number(value) || 0, LIMITS[key]);
+}
+
+/** Cambia el precio de un renglón (su clave) en este proyecto; vacío regresa al de referencia. */
+function setPrice(project, key, value) {
+  project.quote = project.quote && typeof project.quote === 'object' ? project.quote : {};
+  project.quote.prices = { ...(project.quote.prices ?? {}) };
+  if (value === '' || value === null || value === undefined) delete project.quote.prices[key];
+  else project.quote.prices[key] = Math.max(0, money(Number(value) || 0));
+}
+
+const UNITS = { watts: 'W', capacidad: '', radio: 'm', caudal: 'L/s' };
+
+/** Renglón de un componente: clave para agrupar, nombre y precio de referencia. */
+function lineOf(component) {
+  const def = definition(component.type);
+  const ref = PRICES[component.type];
+  if (!ref) return { key: component.type, name: def.name, kind: 'sinprecio', ref: null, note: 'Sin precio de referencia: escribe el de tu proveedor.' };
+  if (!ref.per) return { key: component.type, name: def.name, kind: ref.kind, ref: ref.price, note: ref.note };
+  const value = param(component, ref.per.key);
+  const unit = (def.energy?.params ?? []).find((p) => p.key === ref.per.key)?.unit ?? UNITS[ref.per.key];
+  return {
+    key: `${component.type}@${value}`,
+    name: `${def.name} (${value.toLocaleString('es-MX')} ${unit})`.replace(' )', ')'),
+    kind: ref.kind,
+    ref: round10(ref.per.base + ref.per.rate * value),
+    note: ref.note,
+  };
+}
+
+/** Horas estimadas: armado de cada componente y de cada conexión, más pruebas. Mínimo 1 hora. */
+function estimatedHours(project) {
+  const parts = project.components.filter((comp) => (PRICES[comp.type]?.kind ?? 'compra') === 'compra').length;
+  const hours = 0.5 + parts * 0.25 + project.links.length * 0.1;
+  return Math.max(1, Math.round(hours * 2) / 2);
+}
+
+/**
+ * Cotización completa del proyecto.
+ * Devuelve los renglones de compra, los de prototipo y los del entorno (separados), y los totales:
+ * materiales, consumibles, mano de obra, costo, utilidad, subtotal, IVA y total al cliente.
+ */
+function quoteOf(project) {
+  const s = settingsOf(project);
+  const groups = new Map();
+  for (const component of project.components) {
+    const line = lineOf(component);
+    const g = groups.get(line.key) ?? { ...line, qty: 0, labels: [] };
+    g.qty += 1;
+    g.labels.push(component.label);
+    groups.set(line.key, g);
+  }
+  const lines = [...groups.values()].map((g) => {
+    const edited = Object.hasOwn(s.prices, g.key);
+    const unit = edited ? s.prices[g.key] : g.ref ?? 0;
+    return { ...g, unit, edited, total: money(unit * g.qty) };
+  });
+  const order = (a, b) => b.total - a.total || a.name.localeCompare(b.name, 'es');
+  const items = lines.filter((l) => l.kind === 'compra' || l.kind === 'sinprecio').sort(order);
+  const prototype = lines.filter((l) => l.kind === 'prototipo').sort(order);
+  const environment = lines.filter((l) => l.kind === 'entorno').sort(order);
+
+  const materiales = money(items.reduce((sum, l) => sum + l.total, 0));
+  const consumibles = money(materiales * s.consumibles / 100);
+  const horasAuto = s.horas === null;
+  const horas = horasAuto ? estimatedHours(project) : s.horas;
+  const manoObra = money(horas * s.tarifa);
+  const costo = money(materiales + consumibles + manoObra);
+  const utilidad = money(costo * s.utilidad / 100);
+  const subtotal = money(costo + utilidad);
+  const iva = money(subtotal * IVA);
+  const total = money(subtotal + iva);
+  return {
+    settings: s, items, prototype, environment,
+    missing: items.filter((l) => l.kind === 'sinprecio' && !l.edited).map((l) => l.name),
+    materiales, consumibles, horas, horasAuto, manoObra, costo, utilidad, subtotal, iva, total,
+    // Proporción de la ganancia en el precio sin IVA: lo que gana quien vende e instala.
+    margen: subtotal > 0 ? Math.round(utilidad / subtotal * 1000) / 10 : 0,
+    pieces: items.reduce((sum, l) => sum + l.qty, 0),
+  };
+}
+
+const formatMoney = (n) => `$${Number(n).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Cotización en texto plano, para copiarla a un correo o a WhatsApp. */
+function quoteText(project, q = quoteOf(project)) {
+  const lines = [
+    `Cotización: ${project.name}`,
+    '',
+    'Materiales',
+    ...q.items.map((l) => `- ${l.qty} × ${l.name}: ${formatMoney(l.unit)} c/u = ${formatMoney(l.total)}`),
+    '',
+    `Materiales: ${formatMoney(q.materiales)}`,
+    `Cables, conectores y consumibles (${q.settings.consumibles} %): ${formatMoney(q.consumibles)}`,
+    `Mano de obra (${q.horas} h × ${formatMoney(q.settings.tarifa)}): ${formatMoney(q.manoObra)}`,
+    `Utilidad (${q.settings.utilidad} %): ${formatMoney(q.utilidad)}`,
+    `Subtotal: ${formatMoney(q.subtotal)}`,
+    `IVA (16 %): ${formatMoney(q.iva)}`,
+    `Total: ${formatMoney(q.total)}`,
+    '',
+  ];
+  if (q.prototype.length) lines.push(`No incluye el material de prototipo: ${q.prototype.map((l) => l.name).join(', ')}.`);
+  if (q.environment.length) lines.push(`No incluye lo que ya existe en el sitio: ${q.environment.map((l) => l.name).join(', ')}.`);
+  lines.push(QUOTE_NOTICE);
+  return lines.join('\n');
+}
+
+/** Tipos del catálogo sin precio de referencia (la prueba exige que no haya). */
+const unpricedTypes = () => CATALOG.map((d) => d.type).filter((type) => !PRICES[type]);
+
+return { PRICES_DATE, QUOTE_NOTICE, IVA, PRICES, DEFAULT_SETTINGS, settingsOf, setSetting, setPrice, estimatedHours, quoteOf, formatMoney, quoteText, unpricedTypes };
 })();
 modules['src/editor/arduino.js'] = (() => {
 // Placas (Arduino Uno y ESP32-S3 Super Mini): tabla de pines, revisión de conexiones y generación del sketch.
@@ -7187,7 +7475,10 @@ const run = () => ({ kind: 'run' });
 const act = (as, text, test, focus) => ({ kind: 'act', as, text, test, focus });
 const env = (key, value, text, test) => ({ kind: 'env', key, value, text, test });
 const view3d = () => ({ kind: '3d' });
+const quote = (text) => ({ kind: 'quote', text });
 
+// audience: 'empresa' agrupa las prácticas para organizaciones que verifican un sistema antes de
+// instalarlo; los demás tutoriales son de aprendizaje, uno por cada tipo de sistema.
 const TUTORIALS = [
   {
     id: 'tut-neumatica',
@@ -7329,6 +7620,43 @@ const TUTORIALS = [
   },
 ];
 
+// ── Prácticas para empresas: verificar el sistema completo antes de comprarlo e instalarlo ──
+const MODULOS_I2C = [['oled', 'Pantalla'], ['rtc', 'Reloj'], ['teclado', 'Teclado']];
+TUTORIALS.push({
+  id: 'tut-reloj-checador',
+  system: 'arduino',
+  audience: 'empresa',
+  title: 'Reloj checador con huella, teclado y pantalla',
+  goal: 'Arma el reloj checador con huella, teclado, pantalla y reloj; comprueba que reconoce a un empleado, rechaza una huella no registrada y lee el teclado, y revisa cuánto cuesta.',
+  context: 'Para empresas que van a instalar un control de asistencia: prueba el cableado y el funcionamiento en la simulación y obtén la cotización de los componentes antes de comprar.',
+  steps: [
+    add('mcu', 'esp32-s3-supermini', [360, 140], 'Es el cerebro del reloj checador. Trabaja a 3.3 V.'),
+    add('huella', 'huella-serial', [40, 330], 'Lee la huella del empleado y manda su número por serie.'),
+    add('oled', 'oled-i2c', [640, 20], 'Muestra la hora, la fecha, la huella y la tecla.'),
+    add('rtc', 'rtc-ds3231', [660, 200], 'Guarda la hora aunque se vaya la luz, gracias a su pila.'),
+    add('teclado', 'teclado-4x4-i2c', [660, 320], 'Para checar con número de empleado y PIN si la huella falla.'),
+    wire(['huella', 'VCC'], ['mcu', '3V3'], 'El lector se alimenta con 3.3 V: a 5 V se daña.'),
+    wire(['huella', 'GND'], ['mcu', 'GND']),
+    wire(['huella', 'TX'], ['mcu', 'G5'], 'Lo que el lector transmite (TX) lo recibe la placa.'),
+    wire(['huella', 'RX'], ['mcu', 'G6']),
+    wire(['huella', 'WAKEUP'], ['mcu', 'G4'], 'Avisa a la placa que hay un dedo en el sensor.'),
+    ...MODULOS_I2C.flatMap(([as, nombre]) => [
+      wire([as, 'VCC'], ['mcu', '3V3'], `${nombre}: alimentación de 3.3 V.`),
+      wire([as, 'GND'], ['mcu', 'GND']),
+      wire([as, 'SDA'], ['mcu', 'G8'], 'El bus I2C es uno solo: todos los SDA van a G8.'),
+      wire([as, 'SCL'], ['mcu', 'G9'], 'Y todos los SCL a G9.'),
+    ]),
+    wire(['teclado', 'INT'], ['mcu', 'G7'], 'Avisa a la placa que se presionó una tecla.'),
+    review(),
+    run(),
+    act('oled', 'Un empleado registrado pone su dedo: en la pestaña Ejecución, escribe 7 en el lector de huella. La pantalla debe mostrar «Huella: 7».', (s) => (s.text ?? []).some((l) => /Huella: 7\b/.test(l)), 'huella'),
+    act('oled', 'Ahora alguien que no está registrado: escribe ? en el lector de huella. La pantalla debe mostrar «Huella: ?».', (s) => (s.text ?? []).some((l) => /Huella: \?/.test(l)), 'huella'),
+    act('oled', 'Si la huella falla, el empleado usa el teclado: presiona la tecla 5 en la pestaña Ejecución. La pantalla debe mostrar «Tecla: 5».', (s) => (s.text ?? []).some((l) => /Tecla: 5\b/.test(l)), 'teclado'),
+    quote('Abre la pestaña Cotización: verás cuánto cuestan los componentes, los consumibles, la mano de obra y el precio para el cliente. Ajusta los precios a los de tu proveedor.'),
+    view3d(),
+  ],
+});
+
 const tutorialOf = (id) => TUTORIALS.find((t) => t.id === id) ?? null;
 
 // ── Alias: el n-ésimo componente de su tipo, en el orden en que se agregaron ──
@@ -7378,6 +7706,7 @@ function stepText(tutorial, step, project) {
     case 'run': return { title: 'Ejecuta la simulación', body: 'Pulsa ▶ Ejecutar en la barra de arriba. Los cables con tensión, el aire y la energía se van a colorear.' };
     case 'act': return { title: 'Prueba que funcione', body: step.text };
     case 'env': return { title: 'Cambia el ambiente', body: step.text };
+    case 'quote': return { title: 'Revisa la cotización', body: step.text };
     case '3d': return { title: 'Míralo en 3D', body: 'Pulsa el botón 3D de la barra de arriba para ver el mismo proyecto funcionando en una mesa de trabajo. Arrastra para girar la cámara y usa la rueda para acercarte.' };
     default: return { title: '', body: '' };
   }
@@ -7390,7 +7719,7 @@ function linked(project, a, b) {
   return netOf(nets(project, pa.kind), { c: a.c.id, p: a.p }).has(`${b.c.id}:${b.p}`);
 }
 
-/** ¿Se cumple el paso? ctx: { project, sim, view, mode3d, errors }. */
+/** ¿Se cumple el paso? ctx: { project, sim, view, mode3d, errors, quoteSeen }. */
 function stepDone(tutorial, step, ctx) {
   const { project } = ctx;
   const c = (as) => find(tutorial, project, as);
@@ -7417,6 +7746,7 @@ function stepDone(tutorial, step, ctx) {
       return Boolean(ctx.sim && part && step.test(part));
     }
     case 'env': return Boolean(ctx.sim?.env && step.test(ctx.sim.env));
+    case 'quote': return Boolean(ctx.quoteSeen);
     case '3d': return Boolean(ctx.mode3d);
     default: return false;
   }
@@ -7485,6 +7815,7 @@ function stepTarget(tutorial, step, project) {
     case 'run': return { selector: '#ed-run' };
     case 'act': return { component: find(tutorial, project, step.focus ?? step.as)?.id };
     case 'env': return { selector: `input[data-env="${step.key}"]` };
+    case 'quote': return { selector: '#tab-cotizacion' };
     case '3d': return { selector: '#ed-v3d' };
     default: return {};
   }
@@ -8570,6 +8901,7 @@ const { ATLAS, parseCommand, HELP, greet, onRun, reviewSpeech, statusSpeech, ste
 const { startConversation, respond, say, normalizeConversation, userText } = modules['src/editor/dialog.js'];
 const { createView3d } = modules['src/editor/vista3d.js'];
 const { TUTORIALS, tutorialOf, stepText, advanceTutorial, applyStep, canApply, stepTarget, isLiveStep } = modules['src/editor/tutorial.js'];
+const { quoteOf, quoteText, setPrice, setSetting, estimatedHours, formatMoney, QUOTE_NOTICE } = modules['src/editor/cotizacion.js'];
 
 const LEARN_KEY = 'rangokit.aprendizaje';
 const USEFUL_KEY = 'rangokit.utiles';
@@ -8808,10 +9140,21 @@ function renderList() {
           <input type="file" id="ed-file" accept=".json,application/json" hidden>
         </div>
       </div>
+      <section class="tutorials empresa" aria-labelledby="emp-title">
+        <h3 id="emp-title">Para empresas: verifica el sistema antes de instalarlo</h3>
+        <p class="tip">Arma el sistema completo, comprueba en la simulación que funciona como lo necesitas y obtén la cotización de sus componentes antes de comprar e instalar.</p>
+        <ul class="tutorial-list">${TUTORIALS.filter((t) => t.audience === 'empresa').map((t) => `
+          <li>
+            <span class="tip">Práctica · ${t.steps.length} pasos</span>
+            <b>${esc(shortTitle(t))}</b>
+            <span>${esc(t.context)}</span>
+            <button type="button" class="primary" data-action="tutorial-start" data-id="${t.id}">Empezar</button>
+          </li>`).join('')}</ul>
+      </section>
       <section class="tutorials" aria-labelledby="tut-title">
         <h3 id="tut-title">Tutoriales: arma y prueba un proyecto paso a paso</h3>
         <p class="tip">Uno por cada tipo de sistema. Te dice qué seleccionar, revisa cada paso solo y al final compruebas que funcione en la simulación y en 3D.</p>
-        <ul class="tutorial-list">${TUTORIALS.map((t) => `
+        <ul class="tutorial-list">${TUTORIALS.filter((t) => t.audience !== 'empresa').map((t) => `
           <li>
             <span class="tip">${esc(systemLabel(t.system))} · ${t.steps.length} pasos</span>
             <b>${esc(shortTitle(t))}</b>
@@ -8938,6 +9281,7 @@ function renderEditor() {
           <button type="button" role="tab" data-action="tab" data-tab="revision" id="tab-revision">Revisión</button>
           <button type="button" role="tab" data-action="tab" data-tab="rango" id="tab-rango">Rango</button>
           <button type="button" role="tab" data-action="tab" data-tab="ejecucion" id="tab-ejecucion">Ejecución</button>
+          <button type="button" role="tab" data-action="tab" data-tab="cotizacion" id="tab-cotizacion">Cotización</button>
         </div>
         <div id="ed-panel"></div>
       </aside>
@@ -9645,8 +9989,14 @@ function renderInspector() {
 
   $('tab-ejecucion').setAttribute('aria-selected', String(ed.tab === 'ejecucion'));
   $('tab-ejecucion').setAttribute('aria-pressed', String(ed.tab === 'ejecucion'));
+  $('tab-cotizacion').setAttribute('aria-selected', String(ed.tab === 'cotizacion'));
+  $('tab-cotizacion').setAttribute('aria-pressed', String(ed.tab === 'cotizacion'));
 
   const panel = $('ed-panel');
+  if (ed.tab === 'cotizacion') {
+    renderQuote(panel);
+    return;
+  }
   if (ed.tab === 'rango') {
     renderRango(panel);
     return;
@@ -9844,6 +10194,60 @@ function zoomToFit() {
   wrap.scrollTop = (box.y0 - margin) * ed.zoom;
 }
 
+/** Pestaña Cotización: cuánto cuesta el sistema con sus componentes finales y cuánto cobrar por instalarlo. */
+function renderQuote(panel) {
+  const q = quoteOf(ed.project);
+  const s = q.settings;
+  const num = (key, value, attrs, label, unit) => `
+    <label class="quote-field">${label}
+      <span><input type="number" inputmode="decimal" data-quote="${key}" value="${value ?? ''}" ${attrs}>${unit ? ` ${unit}` : ''}</span>
+    </label>`;
+  const row = (l) => `
+    <tr>
+      <td class="num">${l.qty}</td>
+      <td>${esc(l.name)}${l.note ? `<small>${esc(l.note)}</small>` : ''}${l.kind === 'sinprecio' && !l.edited ? '<small class="warn">Sin precio de referencia: escribe el de tu proveedor.</small>' : ''}</td>
+      <td class="num"><input type="number" min="0" step="0.5" inputmode="decimal" data-quote="price" data-key="${esc(l.key)}" value="${l.unit}" aria-label="Precio unitario de ${esc(l.name)}"${l.edited ? ' class="edited" title="Precio editado en este proyecto. Bórralo para regresar al de referencia."' : ''}></td>
+      <td class="num">${formatMoney(l.total)}</td>
+    </tr>`;
+  const extra = (title, list, why) => (list.length ? `<p class="tip"><b>${title}:</b> ${list.map((l) => esc(`${l.qty} × ${l.name}`)).join(', ')}. ${why}</p>` : '');
+  panel.innerHTML = `
+    <section class="quote" aria-label="Cotización del proyecto">
+      <div class="quote-kpis">
+        <div><span>Precio al cliente</span><b>${formatMoney(q.total)}</b><small>con IVA</small></div>
+        <div><span>Ganancia</span><b>${formatMoney(q.utilidad)}</b><small>${q.margen} % del precio sin IVA</small></div>
+        <div><span>Materiales</span><b>${formatMoney(q.materiales)}</b><small>${q.pieces} piezas</small></div>
+      </div>
+      ${q.items.length ? `
+      <div class="quote-table-wrap">
+        <table class="quote-table">
+          <thead><tr><th class="num">Cant.</th><th>Componente</th><th class="num">Precio c/u</th><th class="num">Importe</th></tr></thead>
+          <tbody>${q.items.map(row).join('')}</tbody>
+        </table>
+      </div>` : '<p class="tip">Agrega componentes al plano y aquí verás cuánto cuestan.</p>'}
+      ${extra('No incluye el material de prototipo', q.prototype, 'Sirve para probar en la mesa, no va en la instalación final.')}
+      ${extra('No incluye lo que ya existe en el sitio', q.environment, '')}
+      <h3 class="quote-sub">Instalación y venta</h3>
+      <div class="quote-fields">
+        ${num('consumibles', s.consumibles, 'min="0" max="200" step="1"', 'Cables, conectores y consumibles', '%')}
+        ${num('horas', q.horasAuto ? '' : s.horas, `min="0" step="0.5" placeholder="${estimatedHours(ed.project)} (estimadas)"`, 'Horas de armado e instalación', 'h')}
+        ${num('tarifa', s.tarifa, 'min="0" step="10"', 'Tarifa del técnico', '$/h')}
+        ${num('utilidad', s.utilidad, 'min="0" max="500" step="1"', 'Utilidad sobre el costo', '%')}
+      </div>
+      <dl class="quote-sum">
+        <dt>Materiales</dt><dd>${formatMoney(q.materiales)}</dd>
+        <dt>Consumibles (${s.consumibles} %)</dt><dd>${formatMoney(q.consumibles)}</dd>
+        <dt>Mano de obra (${q.horas} h${q.horasAuto ? ', estimadas' : ''})</dt><dd>${formatMoney(q.manoObra)}</dd>
+        <dt class="strong">Costo</dt><dd class="strong">${formatMoney(q.costo)}</dd>
+        <dt>Utilidad (${s.utilidad} %)</dt><dd>${formatMoney(q.utilidad)}</dd>
+        <dt>Subtotal</dt><dd>${formatMoney(q.subtotal)}</dd>
+        <dt>IVA (16 %)</dt><dd>${formatMoney(q.iva)}</dd>
+        <dt class="strong">Total al cliente</dt><dd class="strong">${formatMoney(q.total)}</dd>
+      </dl>
+      <div class="runs"><button type="button" data-action="quote-copy">Copiar cotización</button></div>
+      <p class="tip">${esc(QUOTE_NOTICE)} Los precios que cambies se guardan solo en este proyecto y en tu navegador.</p>
+    </section>`;
+}
+
 function refresh() {
   sync3d();
   renderCanvas();
@@ -9861,6 +10265,7 @@ function tutorialContext() {
     sim: ed.sim,
     view: ed.sim ? ed.simView : null,
     mode3d: ed.mode3d,
+    quoteSeen: ed.tab === 'cotizacion',
     get errors() { return review().filter((f) => f.level === 'error').length; },
   };
 }
@@ -9893,17 +10298,19 @@ function renderTutorial() {
   const list = tutorial.steps.map((step, n) => `<li class="${n < i ? 'done' : n === i ? 'current' : ''}">${esc(stepText(tutorial, step, ed.project).title)}</li>`).join('');
   if (i >= total) {
     card.innerHTML = `
-      <p class="label">Tutorial terminado</p>
-      <h3>¡Listo! Tu proyecto funciona</h3>
+      <p class="label">${tutorial.audience === 'empresa' ? 'Práctica terminada' : 'Tutorial terminado'}</p>
+      <h3>${tutorial.audience === 'empresa' ? '¡Listo! El sistema pasó la verificación' : '¡Listo! Tu proyecto funciona'}</h3>
       <p>${esc(tutorial.goal)} Lo comprobaste en la simulación y en la vista 3D.</p>
-      <p class="tip">Ahora cámbialo a tu gusto o empieza otro tutorial desde Mis proyectos.</p>
+      <p class="tip">${tutorial.audience === 'empresa'
+        ? 'La simulación revisa el cableado y la lógica con simplificaciones: antes de instalar, prueba el equipo real en la mesa. Ajusta los precios de la cotización con tu proveedor.'
+        : 'Ahora cámbialo a tu gusto o empieza otro tutorial desde Mis proyectos.'}</p>
       <details><summary>Ver los ${total} pasos</summary><ol class="tutorial-steps">${list}</ol></details>
       <button type="button" data-action="tutorial-close">Cerrar tutorial</button>`;
   } else {
     const step = tutorial.steps[i];
     const { title, body } = stepText(tutorial, step, ed.project);
     card.innerHTML = `
-      <p class="label">Tutorial · paso ${i + 1} de ${total}</p>
+      <p class="label">${tutorial.audience === 'empresa' ? 'Práctica para empresas' : 'Tutorial'} · paso ${i + 1} de ${total}</p>
       <progress max="${total}" value="${i}" aria-label="Avance del tutorial"></progress>
       <h3>${esc(title)}</h3>
       <p>${esc(body)}</p>
@@ -9944,7 +10351,7 @@ function setLiveParam(input) {
 
 function startTutorial(id) {
   const tutorial = tutorialOf(id);
-  const project = createProject({ name: `Tutorial · ${shortTitle(tutorial)}`, system: tutorial.system });
+  const project = createProject({ name: `${tutorial.audience === 'empresa' ? 'Práctica' : 'Tutorial'} · ${shortTitle(tutorial)}`, system: tutorial.system });
   project.tutorial = { id, step: 0 };
   ed.projects.push(project);
   saveAll();
@@ -10691,6 +11098,9 @@ function bindEditor() {
     } else if (action === 'tab') {
       ed.tab = target.dataset.tab;
       renderInspector();
+      if (updateTutorial()) renderTutorial();
+    } else if (action === 'quote-copy') {
+      navigator.clipboard?.writeText(quoteText(ed.project)).then(() => setStatus('Cotización copiada: pégala en un correo o en WhatsApp.'), () => setStatus('No se pudo copiar la cotización.', 'warn'));
     } else if (action === 'focus') {
       if (target.dataset.id) select({ type: 'component', id: target.dataset.id });
     } else if (action === 'add-rule') {
@@ -10777,6 +11187,14 @@ function bindEditor() {
 
   root.addEventListener('change', (event) => {
     const target = event.target;
+    if (target.dataset.quote) {
+      if (target.dataset.quote === 'price') setPrice(ed.project, target.dataset.key, target.value);
+      else setSetting(ed.project, target.dataset.quote, target.value);
+      ed.project.updated = new Date().toISOString();
+      saveAll();
+      renderInspector();
+      return;
+    }
     if (target.dataset.atlas) {
       ed.atlas[target.dataset.atlas] = target.checked;
       saveAtlas();
@@ -10784,7 +11202,7 @@ function bindEditor() {
       return;
     }
     // Los controles de la simulación (data-sim, data-pot…) no editan el proyecto: no la detienen.
-    if (ed.sim && !['ed-problem', 'ed-web-terms', 'ed-file', 'ed-search', 'ed-category'].includes(target.id) && !target.dataset.pot && !target.dataset.env && !target.dataset.live && !target.dataset.sim) {
+    if (ed.sim && !['ed-problem', 'ed-web-terms', 'ed-file', 'ed-search', 'ed-category'].includes(target.id) && !target.dataset.pot && !target.dataset.env && !target.dataset.live && !target.dataset.sim && !target.dataset.quote) {
       stopSim('Detuve la simulación para que puedas editar.');
     }
     if (target.dataset.pot) return;

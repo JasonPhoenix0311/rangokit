@@ -16,6 +16,7 @@ export const FEATURES = Object.freeze({
   practicas: { name: 'Prácticas guiadas', available: true },
   'pistas-reglas': { name: 'Pistas graduales por reglas', available: true },
   'proyectos-libres': { name: 'Editor de proyectos libres (beta)', available: true },
+  cotizacion: { name: 'Cotización de cada sistema con sus componentes, mano de obra y utilidad', available: true },
   'practica-asignada': { name: 'Hacer y entregar las prácticas que deja tu docente', available: false },
   'tutor-ia': { name: 'Tutor con IA que explica los hallazgos del simulador', available: false },
   reportes: { name: 'Reportes de tu avance', available: false },
@@ -36,9 +37,10 @@ export const FEATURES = Object.freeze({
 
 // Siempre gratis, con o sin cuenta y con cualquier plan. Incluye hacer y entregar
 // lo que deja un docente: ningún estudiante paga por una práctica asignada.
-export const ALWAYS_FREE = Object.freeze(['simulador', 'practicas', 'pistas-reglas', 'proyectos-libres', 'practica-asignada']);
+// La cotización también: ver cuánto cuesta un sistema es parte de aprender a diseñarlo.
+export const ALWAYS_FREE = Object.freeze(['simulador', 'practicas', 'pistas-reglas', 'proyectos-libres', 'cotizacion', 'practica-asignada']);
 
-const STUDENT_FREE = ['simulador', 'practicas', 'pistas-reglas', 'proyectos-libres', 'practica-asignada'];
+const STUDENT_FREE = ['simulador', 'practicas', 'pistas-reglas', 'proyectos-libres', 'cotizacion', 'practica-asignada'];
 const TEACHER_FREE = [...STUDENT_FREE, 'un-grupo', 'asignar-practicas', 'resultados-basicos'];
 
 // price: monto en pesos mexicanos; priceMax para un rango; null cuando se cotiza.

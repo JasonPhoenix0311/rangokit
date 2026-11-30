@@ -13,6 +13,7 @@ import { ATLAS, parseCommand, HELP, greet, onRun, reviewSpeech, statusSpeech, st
 import { startConversation, respond, say, normalizeConversation, userText } from './dialog.js';
 import { createView3d } from './vista3d.js';
 import { TUTORIALS, tutorialOf, stepText, advanceTutorial, applyStep, canApply, stepTarget, isLiveStep } from './tutorial.js';
+import { quoteOf, quoteText, setPrice, setSetting, estimatedHours, formatMoney, QUOTE_NOTICE } from './cotizacion.js';
 
 const LEARN_KEY = 'rangokit.aprendizaje';
 const USEFUL_KEY = 'rangokit.utiles';
@@ -251,10 +252,21 @@ function renderList() {
           <input type="file" id="ed-file" accept=".json,application/json" hidden>
         </div>
       </div>
+      <section class="tutorials empresa" aria-labelledby="emp-title">
+        <h3 id="emp-title">Para empresas: verifica el sistema antes de instalarlo</h3>
+        <p class="tip">Arma el sistema completo, comprueba en la simulación que funciona como lo necesitas y obtén la cotización de sus componentes antes de comprar e instalar.</p>
+        <ul class="tutorial-list">${TUTORIALS.filter((t) => t.audience === 'empresa').map((t) => `
+          <li>
+            <span class="tip">Práctica · ${t.steps.length} pasos</span>
+            <b>${esc(shortTitle(t))}</b>
+            <span>${esc(t.context)}</span>
+            <button type="button" class="primary" data-action="tutorial-start" data-id="${t.id}">Empezar</button>
+          </li>`).join('')}</ul>
+      </section>
       <section class="tutorials" aria-labelledby="tut-title">
         <h3 id="tut-title">Tutoriales: arma y prueba un proyecto paso a paso</h3>
         <p class="tip">Uno por cada tipo de sistema. Te dice qué seleccionar, revisa cada paso solo y al final compruebas que funcione en la simulación y en 3D.</p>
-        <ul class="tutorial-list">${TUTORIALS.map((t) => `
+        <ul class="tutorial-list">${TUTORIALS.filter((t) => t.audience !== 'empresa').map((t) => `
           <li>
             <span class="tip">${esc(systemLabel(t.system))} · ${t.steps.length} pasos</span>
             <b>${esc(shortTitle(t))}</b>
@@ -381,6 +393,7 @@ function renderEditor() {
           <button type="button" role="tab" data-action="tab" data-tab="revision" id="tab-revision">Revisión</button>
           <button type="button" role="tab" data-action="tab" data-tab="rango" id="tab-rango">Rango</button>
           <button type="button" role="tab" data-action="tab" data-tab="ejecucion" id="tab-ejecucion">Ejecución</button>
+          <button type="button" role="tab" data-action="tab" data-tab="cotizacion" id="tab-cotizacion">Cotización</button>
         </div>
         <div id="ed-panel"></div>
       </aside>
@@ -1088,8 +1101,14 @@ function renderInspector() {
 
   $('tab-ejecucion').setAttribute('aria-selected', String(ed.tab === 'ejecucion'));
   $('tab-ejecucion').setAttribute('aria-pressed', String(ed.tab === 'ejecucion'));
+  $('tab-cotizacion').setAttribute('aria-selected', String(ed.tab === 'cotizacion'));
+  $('tab-cotizacion').setAttribute('aria-pressed', String(ed.tab === 'cotizacion'));
 
   const panel = $('ed-panel');
+  if (ed.tab === 'cotizacion') {
+    renderQuote(panel);
+    return;
+  }
   if (ed.tab === 'rango') {
     renderRango(panel);
     return;
@@ -1287,6 +1306,60 @@ function zoomToFit() {
   wrap.scrollTop = (box.y0 - margin) * ed.zoom;
 }
 
+/** Pestaña Cotización: cuánto cuesta el sistema con sus componentes finales y cuánto cobrar por instalarlo. */
+function renderQuote(panel) {
+  const q = quoteOf(ed.project);
+  const s = q.settings;
+  const num = (key, value, attrs, label, unit) => `
+    <label class="quote-field">${label}
+      <span><input type="number" inputmode="decimal" data-quote="${key}" value="${value ?? ''}" ${attrs}>${unit ? ` ${unit}` : ''}</span>
+    </label>`;
+  const row = (l) => `
+    <tr>
+      <td class="num">${l.qty}</td>
+      <td>${esc(l.name)}${l.note ? `<small>${esc(l.note)}</small>` : ''}${l.kind === 'sinprecio' && !l.edited ? '<small class="warn">Sin precio de referencia: escribe el de tu proveedor.</small>' : ''}</td>
+      <td class="num"><input type="number" min="0" step="0.5" inputmode="decimal" data-quote="price" data-key="${esc(l.key)}" value="${l.unit}" aria-label="Precio unitario de ${esc(l.name)}"${l.edited ? ' class="edited" title="Precio editado en este proyecto. Bórralo para regresar al de referencia."' : ''}></td>
+      <td class="num">${formatMoney(l.total)}</td>
+    </tr>`;
+  const extra = (title, list, why) => (list.length ? `<p class="tip"><b>${title}:</b> ${list.map((l) => esc(`${l.qty} × ${l.name}`)).join(', ')}. ${why}</p>` : '');
+  panel.innerHTML = `
+    <section class="quote" aria-label="Cotización del proyecto">
+      <div class="quote-kpis">
+        <div><span>Precio al cliente</span><b>${formatMoney(q.total)}</b><small>con IVA</small></div>
+        <div><span>Ganancia</span><b>${formatMoney(q.utilidad)}</b><small>${q.margen} % del precio sin IVA</small></div>
+        <div><span>Materiales</span><b>${formatMoney(q.materiales)}</b><small>${q.pieces} piezas</small></div>
+      </div>
+      ${q.items.length ? `
+      <div class="quote-table-wrap">
+        <table class="quote-table">
+          <thead><tr><th class="num">Cant.</th><th>Componente</th><th class="num">Precio c/u</th><th class="num">Importe</th></tr></thead>
+          <tbody>${q.items.map(row).join('')}</tbody>
+        </table>
+      </div>` : '<p class="tip">Agrega componentes al plano y aquí verás cuánto cuestan.</p>'}
+      ${extra('No incluye el material de prototipo', q.prototype, 'Sirve para probar en la mesa, no va en la instalación final.')}
+      ${extra('No incluye lo que ya existe en el sitio', q.environment, '')}
+      <h3 class="quote-sub">Instalación y venta</h3>
+      <div class="quote-fields">
+        ${num('consumibles', s.consumibles, 'min="0" max="200" step="1"', 'Cables, conectores y consumibles', '%')}
+        ${num('horas', q.horasAuto ? '' : s.horas, `min="0" step="0.5" placeholder="${estimatedHours(ed.project)} (estimadas)"`, 'Horas de armado e instalación', 'h')}
+        ${num('tarifa', s.tarifa, 'min="0" step="10"', 'Tarifa del técnico', '$/h')}
+        ${num('utilidad', s.utilidad, 'min="0" max="500" step="1"', 'Utilidad sobre el costo', '%')}
+      </div>
+      <dl class="quote-sum">
+        <dt>Materiales</dt><dd>${formatMoney(q.materiales)}</dd>
+        <dt>Consumibles (${s.consumibles} %)</dt><dd>${formatMoney(q.consumibles)}</dd>
+        <dt>Mano de obra (${q.horas} h${q.horasAuto ? ', estimadas' : ''})</dt><dd>${formatMoney(q.manoObra)}</dd>
+        <dt class="strong">Costo</dt><dd class="strong">${formatMoney(q.costo)}</dd>
+        <dt>Utilidad (${s.utilidad} %)</dt><dd>${formatMoney(q.utilidad)}</dd>
+        <dt>Subtotal</dt><dd>${formatMoney(q.subtotal)}</dd>
+        <dt>IVA (16 %)</dt><dd>${formatMoney(q.iva)}</dd>
+        <dt class="strong">Total al cliente</dt><dd class="strong">${formatMoney(q.total)}</dd>
+      </dl>
+      <div class="runs"><button type="button" data-action="quote-copy">Copiar cotización</button></div>
+      <p class="tip">${esc(QUOTE_NOTICE)} Los precios que cambies se guardan solo en este proyecto y en tu navegador.</p>
+    </section>`;
+}
+
 function refresh() {
   sync3d();
   renderCanvas();
@@ -1304,6 +1377,7 @@ function tutorialContext() {
     sim: ed.sim,
     view: ed.sim ? ed.simView : null,
     mode3d: ed.mode3d,
+    quoteSeen: ed.tab === 'cotizacion',
     get errors() { return review().filter((f) => f.level === 'error').length; },
   };
 }
@@ -1336,17 +1410,19 @@ function renderTutorial() {
   const list = tutorial.steps.map((step, n) => `<li class="${n < i ? 'done' : n === i ? 'current' : ''}">${esc(stepText(tutorial, step, ed.project).title)}</li>`).join('');
   if (i >= total) {
     card.innerHTML = `
-      <p class="label">Tutorial terminado</p>
-      <h3>¡Listo! Tu proyecto funciona</h3>
+      <p class="label">${tutorial.audience === 'empresa' ? 'Práctica terminada' : 'Tutorial terminado'}</p>
+      <h3>${tutorial.audience === 'empresa' ? '¡Listo! El sistema pasó la verificación' : '¡Listo! Tu proyecto funciona'}</h3>
       <p>${esc(tutorial.goal)} Lo comprobaste en la simulación y en la vista 3D.</p>
-      <p class="tip">Ahora cámbialo a tu gusto o empieza otro tutorial desde Mis proyectos.</p>
+      <p class="tip">${tutorial.audience === 'empresa'
+        ? 'La simulación revisa el cableado y la lógica con simplificaciones: antes de instalar, prueba el equipo real en la mesa. Ajusta los precios de la cotización con tu proveedor.'
+        : 'Ahora cámbialo a tu gusto o empieza otro tutorial desde Mis proyectos.'}</p>
       <details><summary>Ver los ${total} pasos</summary><ol class="tutorial-steps">${list}</ol></details>
       <button type="button" data-action="tutorial-close">Cerrar tutorial</button>`;
   } else {
     const step = tutorial.steps[i];
     const { title, body } = stepText(tutorial, step, ed.project);
     card.innerHTML = `
-      <p class="label">Tutorial · paso ${i + 1} de ${total}</p>
+      <p class="label">${tutorial.audience === 'empresa' ? 'Práctica para empresas' : 'Tutorial'} · paso ${i + 1} de ${total}</p>
       <progress max="${total}" value="${i}" aria-label="Avance del tutorial"></progress>
       <h3>${esc(title)}</h3>
       <p>${esc(body)}</p>
@@ -1387,7 +1463,7 @@ function setLiveParam(input) {
 
 function startTutorial(id) {
   const tutorial = tutorialOf(id);
-  const project = createProject({ name: `Tutorial · ${shortTitle(tutorial)}`, system: tutorial.system });
+  const project = createProject({ name: `${tutorial.audience === 'empresa' ? 'Práctica' : 'Tutorial'} · ${shortTitle(tutorial)}`, system: tutorial.system });
   project.tutorial = { id, step: 0 };
   ed.projects.push(project);
   saveAll();
@@ -2134,6 +2210,9 @@ function bindEditor() {
     } else if (action === 'tab') {
       ed.tab = target.dataset.tab;
       renderInspector();
+      if (updateTutorial()) renderTutorial();
+    } else if (action === 'quote-copy') {
+      navigator.clipboard?.writeText(quoteText(ed.project)).then(() => setStatus('Cotización copiada: pégala en un correo o en WhatsApp.'), () => setStatus('No se pudo copiar la cotización.', 'warn'));
     } else if (action === 'focus') {
       if (target.dataset.id) select({ type: 'component', id: target.dataset.id });
     } else if (action === 'add-rule') {
@@ -2220,6 +2299,14 @@ function bindEditor() {
 
   root.addEventListener('change', (event) => {
     const target = event.target;
+    if (target.dataset.quote) {
+      if (target.dataset.quote === 'price') setPrice(ed.project, target.dataset.key, target.value);
+      else setSetting(ed.project, target.dataset.quote, target.value);
+      ed.project.updated = new Date().toISOString();
+      saveAll();
+      renderInspector();
+      return;
+    }
     if (target.dataset.atlas) {
       ed.atlas[target.dataset.atlas] = target.checked;
       saveAtlas();
@@ -2227,7 +2314,7 @@ function bindEditor() {
       return;
     }
     // Los controles de la simulación (data-sim, data-pot…) no editan el proyecto: no la detienen.
-    if (ed.sim && !['ed-problem', 'ed-web-terms', 'ed-file', 'ed-search', 'ed-category'].includes(target.id) && !target.dataset.pot && !target.dataset.env && !target.dataset.live && !target.dataset.sim) {
+    if (ed.sim && !['ed-problem', 'ed-web-terms', 'ed-file', 'ed-search', 'ed-category'].includes(target.id) && !target.dataset.pot && !target.dataset.env && !target.dataset.live && !target.dataset.sim && !target.dataset.quote) {
       stopSim('Detuve la simulación para que puedas editar.');
     }
     if (target.dataset.pot) return;

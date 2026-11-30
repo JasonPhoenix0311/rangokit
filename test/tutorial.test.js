@@ -4,7 +4,7 @@ import { createProject } from '../src/editor/project.js';
 import { reviewWiring } from '../src/editor/project.js';
 import { reviewArduino } from '../src/editor/arduino.js';
 import { reviewEnergy, setEnv } from '../src/editor/energia.js';
-import { createSim, advance, press, toggle, view } from '../src/editor/sim.js';
+import { createSim, advance, press, toggle, view, fingerprint, pressKey } from '../src/editor/sim.js';
 import { SYSTEMS } from '../src/editor/catalog.js';
 import { TUTORIALS, tutorialOf, find, stepDone, advanceTutorial, applyStep, canApply, stepText, stepTarget } from '../src/editor/tutorial.js';
 
@@ -18,6 +18,11 @@ const ACTIONS = {
   'tut-electronica': [(sim, t, p) => toggle(sim, find(t, p, 's').id)],
   'tut-renovables': [() => {}, (sim) => setEnv(sim, 'sol', 0), () => {}],
   'tut-eolica': [(sim) => setEnv(sim, 'viento', 6), () => {}, (sim) => setEnv(sim, 'viento', 2)],
+  'tut-reloj-checador': [
+    (sim, t, p) => fingerprint(sim, find(t, p, 'huella').id, '7'),
+    (sim, t, p) => fingerprint(sim, find(t, p, 'huella').id, '?'),
+    (sim, t, p) => pressKey(sim, find(t, p, 'teclado').id, '5'),
+  ],
 };
 
 test('hay un tutorial por cada tipo de sistema', () => {
@@ -40,8 +45,9 @@ for (const tutorial of TUTORIALS) {
     let step = 0;
     let sim = null;
     let mode3d = false;
+    let quoteSeen = false;
     const actions = [...ACTIONS[tutorial.id]];
-    const ctx = () => ({ project, sim, view: sim ? view(sim) : null, mode3d, errors: errors(project) });
+    const ctx = () => ({ project, sim, view: sim ? view(sim) : null, mode3d, quoteSeen, errors: errors(project) });
     while (step < tutorial.steps.length) {
       const s = tutorial.steps[step];
       assert.equal(stepDone(tutorial, s, ctx()), false, `${tutorial.id}: el paso ${step + 1} (${s.kind}) no debe estar hecho antes de hacerlo`);
@@ -50,6 +56,7 @@ for (const tutorial of TUTORIALS) {
       else if (s.kind === 'review') { /* el armado ya debe estar libre de errores */ }
       else if (s.kind === 'run') sim = createSim(project);
       else if (s.kind === '3d') mode3d = true;
+      else if (s.kind === 'quote') quoteSeen = true;
       else {
         actions.shift()(sim, tutorial, project);
         advance(sim, 2.5);
