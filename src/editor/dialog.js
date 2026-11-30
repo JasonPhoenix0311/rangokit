@@ -9,15 +9,16 @@ import { TEMPLATES, buildTemplate, matchProblem } from './rango.js';
 export const SLOTS = ['actuator', 'cylType', 'trigger', 'release', 'tech'];
 
 const SAY = {
-  actuator: { cilindro: 'mover un cilindro neumático', luz: 'encender un LED o una luz' },
+  actuator: { cilindro: 'mover un cilindro neumático', luz: 'encender un LED o una luz', pantalla: 'mostrar datos en una pantalla, como un reloj checador' },
   cylType: { se: 'el cilindro es de simple efecto (regresa por resorte)', de: 'el cilindro es de doble efecto (usa aire para salir y para regresar)' },
-  trigger: { boton: 'lo activa un botón', palanca: 'lo acciona una palanca manual', potenciometro: 'lo decide la lectura de un potenciómetro' },
+  trigger: { boton: 'lo activa un botón', palanca: 'lo acciona una palanca manual', potenciometro: 'lo decide la lectura de un potenciómetro', huella: 'lo activa una huella digital' },
   release: {
     soltar: 'se desactiva al soltar el botón',
     final: 'regresa solo al llegar al final de su carrera',
     paro: 'se mantiene activo hasta que presiones un botón de paro',
     umbral: 'se activa cuando la lectura pasa de un valor',
     palanca: 'regresa cuando regresas la palanca',
+    registro: 'cada huella queda registrada en la pantalla',
   },
   tech: { neumatica: 'lo haces solo con neumática', electro24: 'lo controlas con relés y 24 V', arduino: 'lo controlas con Arduino' },
 };
@@ -25,8 +26,8 @@ const SAY = {
 const ASK = {
   actuator: {
     text: '¿Qué tiene que moverse o encenderse?',
-    chips: [['cilindro', 'Un cilindro neumático'], ['luz', 'Un LED o una luz'], ['nose', 'No estoy seguro']],
-    help: 'En estas prácticas casi siempre se mueve un cilindro (empuja, sujeta, abre o expulsa algo) o se enciende un indicador. Si tu enunciado habla de mover una pieza, es un cilindro.',
+    chips: [['cilindro', 'Un cilindro neumático'], ['luz', 'Un LED o una luz'], ['pantalla', 'Una pantalla'], ['nose', 'No estoy seguro']],
+    help: 'En estas prácticas casi siempre se mueve un cilindro (empuja, sujeta, abre o expulsa algo) o se enciende un indicador. Si tu enunciado habla de mover una pieza, es un cilindro. Si debe mostrar la hora o un registro, como un reloj checador, es una pantalla.',
   },
   cylType: {
     text: '¿El cilindro regresa solo por su resorte o necesita aire también para regresar?',
@@ -35,7 +36,7 @@ const ASK = {
   },
   trigger: {
     text: '¿Qué lo activa?',
-    chips: [['boton', 'Un botón o pulsador'], ['palanca', 'Una palanca manual'], ['potenciometro', 'Un potenciómetro (perilla)'], ['nose', 'No sé']],
+    chips: [['boton', 'Un botón o pulsador'], ['palanca', 'Una palanca manual'], ['potenciometro', 'Un potenciómetro (perilla)'], ['huella', 'Una huella digital'], ['nose', 'No sé']],
     help: 'Un botón (pulsador) solo actúa mientras lo presionas. Una palanca se queda en la posición donde la dejas. Un potenciómetro es una perilla que da un valor, y se usa con Arduino.',
   },
   release: {
@@ -59,6 +60,8 @@ const PATTERNS = {
   button: re('\\bboton|\\bbotones\\b|pulsador|\\bpulsar\\b|\\bpulse\\b|presion|oprim|aprie'),
   lever: re('palanca|manija|maneral'),
   pot: re('potenciometro|perilla|analogic'),
+  screen: re('pantalla|display|oled|\\blcd\\b|checador|asistencia'),
+  finger: re('huella|dactilar|biometric'),
   // En orden: de lo más específico a lo más general. "Aunque se suelte" es memoria, no "al soltar".
   release: {
     paro: re('\\bparo\\b(?! de emergencia)|otro boton|segundo boton|se mantenga|se mantiene|se quede|enclav|memoria|autorreten|retencion|aunque (se )?suelt'),
@@ -85,7 +88,9 @@ export function extractSlots(text) {
   else if (PATTERNS.cylDe.test(t)) Object.assign(slots, { actuator: 'cilindro', cylType: 'de' });
   else if (PATTERNS.cylinder.test(t)) slots.actuator = 'cilindro';
   else if (PATTERNS.light.test(t)) slots.actuator = 'luz';
-  if (PATTERNS.pot.test(t)) slots.trigger = 'potenciometro';
+  else if (PATTERNS.screen.test(t)) slots.actuator = 'pantalla';
+  if (PATTERNS.finger.test(t)) slots.trigger = 'huella';
+  else if (PATTERNS.pot.test(t)) slots.trigger = 'potenciometro';
   else if (PATTERNS.lever.test(t)) slots.trigger = 'palanca';
   else if (PATTERNS.button.test(t)) slots.trigger = 'boton';
   for (const [value, pattern] of Object.entries(PATTERNS.release)) {
@@ -114,6 +119,12 @@ function infer(slots) {
     s.tech = 'arduino';
   }
   if (s.actuator === 'luz') s.tech ??= 'arduino';
+  // Una huella o una pantalla solo se manejan con un microcontrolador, y cada huella queda registrada.
+  if (s.trigger === 'huella') {
+    s.actuator ??= 'pantalla';
+    s.release = 'registro';
+  }
+  if (s.actuator === 'pantalla') s.tech = 'arduino';
   return s;
 }
 
@@ -131,7 +142,11 @@ export function proposal(slots) {
   const cyl = s.actuator === 'cilindro';
   const out = { templateId: null, exact: false, practice: false, differences: [], extras: [] };
   const use = (id, ...differences) => Object.assign(out, { templateId: id, exact: differences.length === 0, differences });
-  if (cyl && s.tech === 'neumatica') {
+  if (s.trigger === 'huella') {
+    if (s.actuator === 'pantalla') use('esp32-reloj-checador');
+    else if (s.actuator === 'luz') use('esp32-reloj-checador', 'Agrega un LED con resistencia en un pin libre y una regla: "si WAKEUP está activa, el LED sigue la condición".');
+    else if (cyl) use('esp32-reloj-checador', 'Agrega un módulo de relé para la electroválvula del cilindro y una regla con WAKEUP, como en el ejemplo del cilindro con Arduino.');
+  } else if (cyl && s.tech === 'neumatica') {
     if (s.trigger === 'palanca') use('cilindro-de-palanca', ...(s.cylType === 'se' ? ['Con un cilindro de simple efecto basta una válvula 3/2: la 5/2 del ejemplo usa sus dos salidas.'] : []));
     else if (s.trigger === 'boton' && s.release === 'soltar') {
       if (s.cylType === 'se') use('cilindro-se-boton');

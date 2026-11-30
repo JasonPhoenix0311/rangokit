@@ -10,16 +10,21 @@
 // - Los sensores de luz y temperatura entregan el valor que pongas con su control deslizante.
 // - El ultrasónico entrega la distancia del control deslizante si tiene VCC, GND y Trig; si no, 400 cm (sin eco).
 // - Un servo gira a 600°/s (un SG90 sin carga) hacia el ángulo que mandan las reglas. No modela carga ni falta de corriente.
-// - La pantalla LCD muestra su texto si tiene VCC, GND, SDA en A4 y SCL en A5. No modela la dirección I2C ni el contraste.
+// - Las pantallas LCD y OLED muestran su texto si tienen VCC, GND y el bus I2C de la placa (A4 y A5 en el Uno;
+//   en el ESP32, los pines que elijas). No modela la dirección I2C ni el contraste.
+// - 3.3 V se simula como nivel alto, igual que 5 V. La revisión es la que avisa si llegan 5 V a un pin de 3.3 V.
+// - El lector de huella no lee dedos: el número se escribe en Ejecución, como en el monitor serie del firmware.
+//   WAKEUP se activa 1 s con cada huella. El teclado baja INT 150 ms con cada tecla.
+// - El DS3231 da la hora de tu computadora más el tiempo simulado.
 // - El Arduino ejecuta las reglas de la tabla de Lógica, igual que el código generado.
 // - Energía, ejes y agua: ver las simplificaciones de energia.js.
 import { reach } from '../engine.js';
-import { definition, servoAngles, lcdLines } from './catalog.js';
-import { keyOf, nets, netOf, internalEdges } from './project.js';
-import { boards, pinRows, ruleProblem, lcdsOf, lcdLine, RANGES, CONDITIONS } from './arduino.js';
+import { definition, servoAngles, lcdLines, displayCols } from './catalog.js';
+import { keyOf, nets, netOf, members, internalEdges } from './project.js';
+import { boards, boardSpec, pinRows, ruleProblem, displaysOf, busModules, lcdLine, RANGES, CONDITIONS } from './arduino.js';
 import { createEnergy, stepEnergy, ENERGY_TOGGLES, energyActive, energyLink, isEnergy } from './energia.js';
 
-export const SIM = { DT: 0.01, DELAY: 0.03, SPEED: 50, SLOW: 0.35, WINDOW: 3, ADC_MAX: 1023, SERVO_SPEED: 600 };
+export const SIM = { DT: 0.01, DELAY: 0.03, SPEED: 50, SLOW: 0.35, WINDOW: 3, ADC_MAX: 1023, SERVO_SPEED: 600, KEY_HOLD: 0.15, FINGER_HOLD: 1 };
 
 // Contactos de cada tipo: [borne, borne, NA o NC].
 const CONTACTS = {
@@ -63,6 +68,9 @@ const SOLENOID_VALVES = new Set(['valvula-32-sol', 'valvula-52-mono']);
 
 /** Cómo se usa un componente durante la simulación: mantener, alternar, deslizar o nada. */
 export function interaction(component) {
+  const def = definition(component.type);
+  if (def.keypad) return 'keypad';
+  if (def.fingerprint) return 'serial';
   if (isHold(component.type)) return 'hold';
   if (TOGGLE.has(component.type)) return 'toggle';
   if (definition(component.type).analog) return 'slider';
@@ -97,10 +105,29 @@ function feeds(project, groups, component, portId, role) {
   });
 }
 
-export function createSim(project) {
-  const sim = { t: 0, project, parts: new Map(), boards: [], events: [], warned: new Set(), view: null };
+// ¿El bus I2C del módulo (SDA y SCL) llega a la placa? En el Uno, a A4 y A5; en el ESP32, a dos pines en modo I2C.
+function busReaches(groups, c, b) {
+  const sda = netOf(groups, { c: c.id, p: 'SDA' });
+  const scl = netOf(groups, { c: c.id, p: 'SCL' });
+  const fixed = boardSpec(b.board).i2c;
+  if (fixed) return sda.has(k(b.board.id, fixed.sda)) && scl.has(k(b.board.id, fixed.scl));
+  const pin = (net) => b.rows.find((r) => r.mode === 'i2c' && net.has(k(b.board.id, r.id)));
+  return Boolean(pin(sda) && pin(scl) && pin(sda) !== pin(scl));
+}
+
+// Hora local en texto, para {HORA} y {FECHA}.
+const two = (n) => String(n).padStart(2, '0');
+function clockText(sim) {
+  const d = new Date(sim.start.getTime() + sim.t * 1000);
+  return { HORA: `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`, FECHA: `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}` };
+}
+
+/** `start`: hora en que arranca el reloj DS3231 simulado (por omisión, la de la computadora). */
+export function createSim(project, { start = new Date() } = {}) {
+  const sim = { t: 0, start, project, parts: new Map(), boards: [], events: [], warned: new Set(), view: null };
   const elecNets = nets(project, 'elec');
   const airNets = nets(project, 'air');
+  sim.elecNets = elecNets;
   for (const c of project.components) {
     const part = { pressed: false, toggled: false, on: false, timer: 0, pos: 0, detect: false, burned: false, energized: [], value: 512 };
     if (SENSORS.has(c.type)) {
@@ -119,8 +146,18 @@ export function createSim(project) {
     if (analog.length) part.value = part.values[analog[0].port];
     if (c.type === 'servo') part.angle = servoAngles(c).off;
     if (c.type === 'lcd-i2c') part.text = ['', ''];
-    // Un módulo solo funciona si su VCC y su GND llegan a una fuente de 5 V.
+    if (c.type === 'oled-i2c') part.text = ['', '', '', ''];
+    if (definition(c.type).keypad) Object.assign(part, { key: '', hold: 0 });
+    if (definition(c.type).fingerprint) Object.assign(part, { finger: '', hold: 0 });
+    // Un módulo solo funciona si su VCC y su GND llegan a una fuente.
     if (definition(c.type).module || definition(c.type).needsPower) part.powered = feeds(project, elecNets, c, 'VCC', 'supply+') && feeds(project, elecNets, c, 'GND', 'gnd');
+    // Un módulo de 3.3 V conectado a 5 V se daña: no funciona en la simulación.
+    const power = definition(c.type).power;
+    if (part.powered && power && !power.includes('5v')
+      && members(project, netOf(elecNets, { c: c.id, p: 'VCC' })).some(({ port }) => port.role === 'supply+' && port.domain === '5v')) {
+      part.powered = false;
+      part.overvolt = true;
+    }
     sim.parts.set(c.id, part);
   }
   for (const board of boards(project)) {
@@ -132,10 +169,15 @@ export function createSim(project) {
     const group = netOf(elecNets, { c: c.id, p: 'Trig' });
     sim.parts.get(c.id).trigOk = sim.boards.some((b) => b.rows.some((r) => r.mode === 'trig' && group.has(k(b.board.id, r.id))));
   }
-  for (const c of project.components.filter((x) => x.type === 'lcd-i2c')) {
-    const sda = netOf(elecNets, { c: c.id, p: 'SDA' });
-    const scl = netOf(elecNets, { c: c.id, p: 'SCL' });
-    sim.parts.get(c.id).busOk = sim.boards.some((b) => sda.has(k(b.board.id, 'A4')) && scl.has(k(b.board.id, 'A5')));
+  for (const c of project.components.filter((x) => definition(x.type).ports.some((p) => p.io === 'sda'))) {
+    sim.parts.get(c.id).busOk = sim.boards.some((b) => busReaches(elecNets, c, b));
+  }
+  // Lector serie: TX y RX deben llegar a dos pines de una placa configurados como serie.
+  for (const c of project.components.filter((x) => definition(x.type).fingerprint)) {
+    const pin = (p) => sim.boards.flatMap((b) => b.rows.filter((r) => r.mode === 'uart' && netOf(elecNets, { c: c.id, p }).has(k(b.board.id, r.id))).map((r) => `${b.board.id}:${r.id}`))[0];
+    const tx = pin('TX');
+    const rx = pin('RX');
+    sim.parts.get(c.id).uartOk = Boolean(tx && rx && tx !== rx);
   }
   // Pin del Arduino que mueve cada módulo de relé.
   for (const c of project.components.filter((x) => x.type === 'modulo-rele')) {
@@ -151,6 +193,9 @@ export function createSim(project) {
     for (const { port } of definition(c.type).analog ?? []) {
       for (const key of netOf(elecNets, { c: c.id, p: port })) sim.potOf.set(key, { id: c.id, port });
     }
+  }
+  for (const c of project.components.filter((x) => sim.parts.get(x.id).overvolt)) {
+    warnOnce(sim, `sobrev-${c.id}`, `${c.label} es de 3.3 V y está conectado a 5 V: en la vida real se daña. En la simulación no funciona.`);
   }
   createEnergy(sim);
   log(sim, 'Inicio', 'Simulación iniciada.');
@@ -202,7 +247,13 @@ function solve(sim) {
   const gnd5 = [];
   for (const c of project.components) {
     if (c.type === 'fuente-24') { pos24.push(k(c.id, '+24')); gnd24.push(k(c.id, '0V')); }
-    if (c.type === 'arduino-uno') { pos5.push(k(c.id, '5V')); gnd5.push(k(c.id, 'GND')); }
+    // Placas: sus salidas de alimentación (5V y, en el ESP32, 3V3) y su GND.
+    if (definition(c.type).board) {
+      for (const port of definition(c.type).ports) {
+        if (port.role === 'supply+') pos5.push(k(c.id, port.id));
+        if (port.role === 'gnd') gnd5.push(k(c.id, port.id));
+      }
+    }
     if (c.type === 'fuente-5') { pos5.push(k(c.id, '+5V')); gnd5.push(k(c.id, 'GND')); }
     // Módulos de sensor digitales: su señal entrega 5 V o tierra según detecten y según su lógica.
     const mod = definition(c.type).module;
@@ -212,6 +263,10 @@ function solve(sim) {
       else if (part.pressed) warnOnce(sim, `sinvcc-${c.id}`, `${c.label} no tiene VCC y GND conectados a 5 V: no entrega señal.`);
     }
     if (c.type === 'optoacoplador') (sim.parts.get(c.id).on ? pos5 : gnd5).push(k(c.id, 'OUT'));
+    // Teclado: INT baja mientras se presiona una tecla. Lector de huella: WAKEUP sube con el dedo.
+    const live = sim.parts.get(c.id);
+    if (definition(c.type).keypad && live.powered) (live.hold > 0 ? gnd5 : pos5).push(k(c.id, 'INT'));
+    if (definition(c.type).fingerprint && live.powered) (live.hold > 0 ? pos5 : gnd5).push(k(c.id, 'WAKEUP'));
   }
   for (const b of sim.boards) {
     for (const row of b.rows.filter((r) => r.mode === 'output')) {
@@ -374,18 +429,35 @@ function runBoards(sim) {
     }
     b.values = values;
 
-    // Pantallas: el texto se arma con las lecturas y salidas de este ciclo.
-    for (const lcd of lcdsOf(b.rows)) {
+    // Pantallas: el texto se arma con las lecturas, las salidas y los datos de los módulos de este ciclo.
+    for (const lcd of displaysOf(sim.project, b.board, b.rows, sim.elecNets)) {
       const part = sim.parts.get(lcd.id);
       if (!part.powered || !part.busOk) {
-        part.text = ['', ''];
-        warnOnce(sim, `lcd-${lcd.id}`, `${lcd.label} no muestra nada: ${part.powered ? 'SDA debe ir a A4 y SCL a A5' : 'le falta VCC y GND'}.`);
+        part.text = lcdLines(lcd).map(() => '');
+        const fixed = boardSpec(b.board).i2c;
+        warnOnce(sim, `lcd-${lcd.id}`, `${lcd.label} no muestra nada: ${part.powered ? (fixed ? `SDA debe ir a ${fixed.sda} y SCL a ${fixed.scl}` : 'SDA y SCL deben ir a dos pines del bus I2C') : 'le falta VCC y GND'}.`);
         continue;
       }
       const valueOf = (row) => (row.mode === 'output' ? Boolean(b.state.get(row.id)) : values.get(row.id));
-      part.text = lcdLines(lcd).map((text) => lcdLine(text, b.rows, valueOf));
+      part.text = lcdLines(lcd).map((text) => lcdLine(text, b.rows, valueOf, { cols: displayCols(lcd), values: moduleValues(sim, b) }));
     }
   }
+}
+
+/** Datos de los módulos de una placa para sus pantallas: hora del DS3231, última tecla y última huella. */
+function moduleValues(sim, b) {
+  const out = {};
+  for (const c of busModules(sim.project, b.board, b.rows, 'i2c', sim.elecNets)) {
+    const part = sim.parts.get(c.id);
+    const ok = part.powered && part.busOk;
+    if (definition(c.type).rtc) Object.assign(out, ok ? clockText(sim) : { HORA: '--:--:--', FECHA: '--/--/----' });
+    if (definition(c.type).keypad) out.TECLA = ok ? part.key : '';
+  }
+  for (const c of busModules(sim.project, b.board, b.rows, 'uart', sim.elecNets)) {
+    const part = sim.parts.get(c.id);
+    if (definition(c.type).fingerprint) out.HUELLA = part.powered && part.uartOk ? part.finger : '';
+  }
+  return out;
 }
 
 function delayed(sim, c, part, want, onText, offText) {
@@ -427,6 +499,13 @@ function tick(sim) {
       if (want && !powered) warnOnce(sim, `sinvcc-${c.id}`, `${c.label} recibe la orden pero no tiene VCC y GND conectados al Arduino: no conmuta.`);
       delayed(sim, c, part, want && powered, 'conmuta: cierra COM-NO.', 'regresa: abre COM-NO.');
     }
+  }
+
+  // Teclado y lector de huella: INT y WAKEUP regresan a reposo después de un momento.
+  for (const c of project.components) {
+    const part = sim.parts.get(c.id);
+    if (part.hold > 0) part.hold = Math.max(0, Math.round((part.hold - SIM.DT) * 1000) / 1000);
+    if (definition(c.type).keypad || definition(c.type).fingerprint) part.on = part.hold > 0;
   }
 
   // Servos: giran hacia el ángulo que manda su pin.
@@ -504,6 +583,50 @@ export function press(sim, id, down) {
       : (down ? 'se presiona.' : 'se suelta.');
   log(sim, c.label, text);
   solve(sim);
+}
+
+/** Presiona una tecla del teclado 4×4: INT baja un momento y la tecla queda como la última leída. */
+export function pressKey(sim, id, key) {
+  const part = sim.parts.get(id);
+  const c = sim.project.components.find((x) => x.id === id);
+  if (!part || !(definition(c.type).keypad ?? []).includes(key)) return false;
+  if (!part.powered) {
+    warnOnce(sim, `sinvcc-${c.id}`, `${c.label} no tiene VCC y GND conectados: no responde a las teclas.`);
+    return false;
+  }
+  part.key = key;
+  part.hold = SIM.KEY_HOLD;
+  log(sim, c.label, `tecla ${key}.`);
+  solve(sim);
+  return true;
+}
+
+/**
+ * Entrada serial que reemplaza al lector de huella, con las mismas órdenes que el firmware:
+ * "7" o "H7" = huella 7 reconocida; "?" o "H?" = huella no registrada. Devuelve false si no se entiende.
+ */
+export function fingerprint(sim, id, text) {
+  const part = sim.parts.get(id);
+  const c = sim.project.components.find((x) => x.id === id);
+  if (!part || !definition(c.type).fingerprint) return false;
+  const order = String(text ?? '').trim().replace(/^h/i, '').trim();
+  let finger;
+  if (/^[?x]$/i.test(order)) finger = '?';
+  else if (/^\d{1,3}$/.test(order) && Number(order) > 0) finger = String(Number(order));
+  else return false;
+  if (!part.powered) {
+    warnOnce(sim, `sinvcc-${c.id}`, part.overvolt ? `${c.label} está conectado a 5 V: no funciona.` : `${c.label} no tiene VCC a 3.3 V y GND: no lee huellas.`);
+    return false;
+  }
+  part.hold = SIM.FINGER_HOLD;
+  if (!part.uartOk) {
+    warnOnce(sim, `uart-${c.id}`, `${c.label} detecta el dedo (WAKEUP), pero sus datos no llegan: conecta TX y RX a dos pines de la placa.`);
+  } else {
+    part.finger = finger;
+  }
+  log(sim, c.label, finger === '?' ? 'lee una huella no registrada.' : `reconoce la huella ${finger}.`);
+  solve(sim);
+  return true;
 }
 
 /** Alternar un componente con enclavamiento: paro de emergencia o válvula de palanca. */

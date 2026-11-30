@@ -14,6 +14,7 @@ export const SEARCH = {
   'arduino-led-boton': ['arduino button led', 'arduino pushbutton'],
   'arduino-cilindro': ['arduino pneumatic cylinder', 'arduino solenoid valve relay'],
   'arduino-potenciometro': ['arduino potentiometer led', 'arduino analogread potentiometer'],
+  'esp32-reloj-checador': ['esp32 fingerprint attendance', 'r503 fingerprint esp32'],
 };
 
 export const GITHUB_SEARCH = 'https://api.github.com/search/repositories';

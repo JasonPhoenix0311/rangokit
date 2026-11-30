@@ -25,6 +25,7 @@ test('cada ejemplo de Rango se puede alcanzar con la conversación', () => {
     'arduino-led-boton': { actuator: 'luz', trigger: 'boton', release: 'soltar' },
     'arduino-cilindro': { actuator: 'cilindro', cylType: 'de', trigger: 'boton', release: 'final', tech: 'arduino' },
     'arduino-potenciometro': { actuator: 'luz', trigger: 'potenciometro' },
+    'esp32-reloj-checador': { actuator: 'pantalla', trigger: 'huella' },
   };
   for (const template of TEMPLATES) {
     const p = proposal(reach[template.id]);

@@ -1,9 +1,9 @@
 // Rango: el analista del editor. Lee el proyecto y el problema del estudiante y propone qué sigue.
 // Funciona con reglas fijas y ejemplos verificados, sin IA: cada conclusión sale de las conexiones
 // o de palabras del enunciado, y Rango dice cuándo no reconoce algo en lugar de inventar.
-import { definition, fold } from './catalog.js';
+import { definition, fold, lcdLines } from './catalog.js';
 import { createProject, addComponent, connect, nets, netOf, members, reviewWiring } from './project.js';
-import { boards, pinRows, reviewArduino, isInput, isOutput, CONDITIONS, ACTIONS } from './arduino.js';
+import { boards, pinRows, reviewArduino, isInput, isOutput, displaysOf, tokensOf, CONDITIONS, ACTIONS } from './arduino.js';
 import { createModel, train, predict } from './learn.js';
 
 const MANUAL = { 'valvula-32-boton': 'con botón', 'valvula-32-rodillo': 'con rodillo', 'valvula-52-palanca': 'con palanca' };
@@ -132,7 +132,20 @@ export function analyzeProject(project) {
       if (!mine.length) next.push(`Ninguna regla manda ${output.name} (${output.id}). Agrégala en Lógica.`);
     }
     for (const input of inputs) {
+      // El INT del teclado lo usa la lectura del teclado, no una regla.
+      if (input.inferred.component && definition(input.inferred.component.type).keypad) continue;
       if (!rules.some((rule) => rule.input === input.id)) next.push(`Ninguna regla usa ${input.name} (${input.id}). Agrégala en Lógica.`);
+    }
+    const tokens = tokensOf(project, board, rows);
+    const said = { HORA: 'la hora', FECHA: 'la fecha', HUELLA: 'la huella', TECLA: 'la última tecla' };
+    for (const display of displaysOf(project, board, rows)) {
+      const shown = Object.keys(said).filter((t) => tokens.has(t) && lcdLines(display).some((line) => line.toUpperCase().includes(`{${t}}`)));
+      if (shown.length) goals.push(`${display.label} muestra ${shown.map((t) => said[t]).join(', ').replace(/, ([^,]*)$/, ' y $1')}.`);
+    }
+    for (const reader of project.components.filter((c) => definition(c.type).fingerprint)) {
+      const pins = ['TX', 'RX'].map((p) => rows.find((r) => r.mode === 'uart' && netOf(elec, { c: board.id, p: r.id }).has(`${reader.id}:${p}`)));
+      if (pins[0] && pins[1]) goals.push(`${reader.label} manda cada huella por serie a ${board.label} (${pins[0].id} y ${pins[1].id}).`);
+      else if (pins[0] || pins[1]) next.push(`Conecta también ${pins[0] ? 'RX' : 'TX'} de ${reader.label} a otro pin de ${board.label}: la comunicación serie necesita los dos.`);
     }
     if (!inputs.length && !outputs.length) next.push(`Conecta entradas y salidas a ${board.label}: pulsadores a pines digitales, módulos de relé o LED como salidas.`);
   }
@@ -308,6 +321,43 @@ export const TEMPLATES = [
       uno.config.rules.push({ input: 'A0', cond: 'mayor', value: 512, output: 'D9', action: 'seguir' });
     }),
   },
+  {
+    // Mismos pines que el firmware del reloj checador (firmware/src/config.h de ese proyecto).
+    id: 'esp32-reloj-checador',
+    title: 'Reloj checador con huella, teclado y pantalla (ESP32)',
+    system: 'arduino',
+    keywords: [['huella', 4], ['checador', 4], ['asistencia', 3], ['esp32', 3], ['teclado', 2], ['oled', 2], ['reloj', 2], ['ds3231', 2], ['rtc', 1], ['empleado', 2], ['trabajador', 2], ['pin', 1]],
+    concept: 'El ESP32 trabaja a 3.3 V, así que el lector de huella, la pantalla, el reloj y el teclado se alimentan de su 3V3. La pantalla, el DS3231 y el teclado comparten el bus I2C: todos los SDA a G8 y todos los SCL a G9. El lector manda la huella por serie (su TX a G5 y su RX a G6) y avisa con WAKEUP en G4 que hay un dedo. El zumbador es de 5 V: el pin G3 lo mueve con un transistor.',
+    build: build((add, wire) => {
+      const mcu = add('esp32-s3-supermini', 360, 140);
+      const huella = add('huella-serial', 40, 330);
+      const oled = add('oled-i2c', 640, 20);
+      const rtc = add('rtc-ds3231', 660, 200);
+      const teclado = add('teclado-4x4-i2c', 660, 320);
+      const r1 = add('resistencia', 160, 40, { ohms: 1000 });
+      const q1 = add('transistor-npn', 230, 150);
+      const h1 = add('zumbador', 240, 20);
+      wire(huella, 'VCC', mcu, '3V3');
+      wire(huella, 'GND', mcu, 'GND');
+      wire(huella, 'TX', mcu, 'G5');
+      wire(huella, 'RX', mcu, 'G6');
+      wire(huella, 'WAKEUP', mcu, 'G4');
+      for (const modulo of [oled, rtc, teclado]) {
+        wire(modulo, 'VCC', mcu, '3V3');
+        wire(modulo, 'GND', mcu, 'GND');
+        wire(modulo, 'SDA', mcu, 'G8');
+        wire(modulo, 'SCL', mcu, 'G9');
+      }
+      wire(teclado, 'INT', mcu, 'G7');
+      wire(mcu, 'G3', r1, '1');
+      wire(r1, '2', q1, 'B');
+      wire(h1, '+', mcu, '5V');
+      wire(h1, '-', q1, 'C');
+      wire(q1, 'E', mcu, 'GND');
+      mcu.config.pins = { G3: { name: 'Zumbador' }, G4: { name: 'Dedo en el sensor' }, G7: { name: 'Tecla presionada' } };
+      mcu.config.rules.push({ input: 'G4', cond: 'activa', output: 'G3', action: 'seguir' });
+    }),
+  },
 ];
 
 /** Construye un ejemplo como proyecto nuevo. */
@@ -375,6 +425,13 @@ export const TRAINING = {
     'Enciende una alarma cuando la lectura analógica supere un umbral.',
     'Ajusta con un potenciómetro el nivel al que se activa una salida del Arduino.',
     'Lee un valor de 0 a 1023 con analogRead y compáralo con un límite.',
+  ],
+  'esp32-reloj-checador': [
+    'Haz un reloj checador con lector de huella, teclado y pantalla usando un ESP32.',
+    'Control de asistencia de empleados: registra la entrada y la salida con su huella digital.',
+    'Los trabajadores checan con su huella o con su número de control y un PIN en un teclado 4x4.',
+    'Muestra la hora de un reloj DS3231 en una pantalla OLED y suena un zumbador al poner el dedo.',
+    'Terminal de asistencia con ESP32-S3, sensor de huella R503 y módulo de reloj de tiempo real.',
   ],
 };
 

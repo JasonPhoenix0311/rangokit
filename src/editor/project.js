@@ -144,7 +144,7 @@ export function reviewWiring(project) {
     const list = members(project, group);
     const has = (fn) => list.filter(fn);
     const high = has(({ port }) => port.domain === '24v');
-    const low = has(({ port }) => port.domain === '5v' || port.domain === 'pin');
+    const low = has(({ port }) => port.domain === '5v' || port.domain === 'pin' || port.domain === '3v3');
     if (high.length && low.length) {
       // Si el lado de 24 V entrega una señal, hace falta un optoacoplador; si es una carga, un relé.
       const reading = high.some(({ port }) => port.emits);
@@ -160,6 +160,34 @@ export function reviewWiring(project) {
     }
     const plus = has(({ port }) => port.role === 'supply+');
     const ground = has(({ port }) => port.role === 'gnd');
+    // Placas y módulos de 3.3 V (ESP32, lector de huella): 5 V directo los daña.
+    const five = plus.filter(({ port }) => port.domain === '5v');
+    const pins33 = has(({ port }) => port.v33);
+    const only33 = has(({ port }) => port.domain === '3v3' && !port.role);
+    if (five.length && pins33.length) {
+      findings.push({
+        level: 'error',
+        code: 'pin-3v3-con-5v',
+        text: `${names(pins33)} recibe 5 V de ${names(five)}. Los pines del ESP32 trabajan a 3.3 V y no toleran 5 V: se dañan.`,
+        where: [...new Set([...pins33, ...five].map(({ component }) => component.id))],
+      });
+    }
+    if (five.length && only33.length) {
+      findings.push({
+        level: 'error',
+        code: 'modulo-3v3-con-5v',
+        text: `${names(only33)} es de 3.3 V y está conectado a 5 V (${names(five)}). Con 5 V el módulo se daña: conéctalo al 3V3 de la placa.`,
+        where: [...new Set([...only33, ...five].map(({ component }) => component.id))],
+      });
+    }
+    if (new Set(plus.map(({ port }) => port.domain)).size > 1) {
+      findings.push({
+        level: 'error',
+        code: 'fuentes-unidas',
+        text: `Una misma red une salidas de tensiones distintas: ${names(plus)}. Cada una se conecta solo a lo que va con su tensión.`,
+        where: [...new Set(plus.map(({ component }) => component.id))],
+      });
+    }
     if (plus.length && ground.length) {
       findings.push({
         level: 'error',
@@ -191,10 +219,11 @@ export function reviewWiring(project) {
   return findings;
 }
 
-/** Tensión que alimenta una red, si se puede saber sin simular: 24 V, 5 V o null. */
+/** Tensión que alimenta una red, si se puede saber sin simular: 24 V, 5 V, 3.3 V o null. */
 export function netVolts(list) {
   if (list.some(({ port }) => port.role === 'supply+' && port.domain === '24v')) return 24;
-  if (list.some(({ port }) => (port.role === 'supply+' && port.domain === '5v') || port.pin)) return 5;
+  if (list.some(({ port }) => (port.role === 'supply+' && port.domain === '5v') || (port.pin && !port.v33))) return 5;
+  if (list.some(({ port }) => (port.role === 'supply+' && port.domain === '3v3') || port.v33)) return 3.3;
   return null;
 }
 
@@ -254,7 +283,7 @@ function reviewLeds(project) {
       level: 'error',
       code: 'led-sin-resistencia',
       text: bare.length === 1
-        ? `${first.tag} recibe ${first.direct} V sin resistencia. La corriente solo la limita el ${first.direct === 5 ? 'pin' : 'circuito'} y el LED se quema.`
+        ? `${first.tag} recibe ${first.direct} V sin resistencia. La corriente solo la limita el ${first.direct <= 5 ? 'pin' : 'circuito'} y el LED se quema.`
         : `${led.label}: ${bare.map((b) => b.anode.label).join(', ')} reciben tensión sin resistencia. Cada uno es un LED y necesita su propia resistencia, o se quema.`,
       where: [led.id],
       suggest: [{ type: 'resistencia', ohms: calc.value, text: bare.length === 1 ? how : `${how} Pon una en cada ${led.type === 'display-7seg' ? 'segmento' : 'color'}.` }],
@@ -317,8 +346,10 @@ function reviewPower(project) {
     const def = definition(component.type);
     if (!def.needsPower) continue;
     if (!def.ports.some((port) => netOf(groups, { c: component.id, p: port.id }).size > 1)) continue;
+    const power = def.power ?? ['5v'];
+    const label = power.map((d) => (d === '3v3' ? '3.3 V' : '5 V')).join(' o ');
     const missing = [
-      !reaches(component, 'VCC', (port) => port.role === 'supply+' && port.domain === '5v') && 'VCC a 5 V',
+      !reaches(component, 'VCC', (port) => port.role === 'supply+' && power.includes(port.domain)) && `VCC a ${label}`,
       !reaches(component, 'GND', (port) => port.role === 'gnd') && 'GND',
     ].filter(Boolean);
     if (missing.length) {

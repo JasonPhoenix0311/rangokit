@@ -12,14 +12,19 @@
 //   Módulos con librería o protocolo propio: 'servo' (señal de un servo), 'trig' y 'echo'
 //   (sensor ultrasónico), 'sda' y 'scl' (bus I2C).
 // - required: puerto neumático que debe estar conectado para que el componente funcione.
-// - activeLow: en la señal de un módulo, indica que se activa en LOW.
+// - activeLow: en la señal de un módulo, indica que se activa en LOW. openDrain: la señal solo baja a LOW
+//   (colector abierto) y el pin necesita pull-up.
 // - bareLed: ánodo de un LED sin resistencia propia; vf y color si el componente tiene varios LED.
 // - side 'c': orificio dentro del componente (protoboard), en la posición (at, y).
 //
 // Cada componente puede declarar `bus`: grupos de puertos unidos por dentro, como las columnas
 // de una protoboard o las patas gemelas de un botón táctil.
-// `needsPower`: el módulo solo funciona con VCC y GND conectados a una fuente de 5 V.
-// `servo`: ángulos de reposo y activo por omisión. `lcd`: texto por omisión de cada renglón.
+// `needsPower`: el módulo solo funciona con VCC y GND conectados a una fuente. `power`: tensiones que acepta
+// su VCC ('5v', '3v3'); sin `power`, 5 V.
+// `servo`: ángulos de reposo y activo por omisión. `lcd` y `oled`: texto por omisión de cada renglón.
+// `keypad`: teclas de un teclado matricial. `fingerprint`: lector de huella que se simula por serial.
+// `rtc`: reloj de tiempo real (da {HORA} y {FECHA} a las pantallas).
+// Pines de placas de 3.3 V (ESP32): `v33: true`; esos pines no toleran 5 V. Dominio '3v3': borne de 3.3 V.
 
 import { ENERGY_CATALOG, ENERGY_CATEGORIES, ENERGY_SYSTEM } from './catalog-energia.js';
 
@@ -200,6 +205,28 @@ export function lcdGlyph(lines = ['', '']) {
     <rect class="lcd-screen" x="16" y="26" width="168" height="48" rx="2"/>${chars(lines[0], 46)}${chars(lines[1], 66)}`;
 }
 
+export const OLED_COLS = 21;
+export const OLED_ROWS = 4;
+
+/** Símbolo de la pantalla OLED de 128×64: cuatro renglones de 21 caracteres. */
+export function oledGlyph(lines = ['', '', '', '']) {
+  const chars = (line, y) => [...String(line ?? '').padEnd(OLED_COLS).slice(0, OLED_COLS)]
+    .map((ch, i) => (ch === ' ' ? '' : `<text class="oled-char" x="${(17 + i * 6.8).toFixed(1)}" y="${y}" text-anchor="middle">${xml(ch)}</text>`)).join('');
+  return `<path d="M30 0 V14 M60 0 V14 M90 0 V14 M120 0 V14"/><rect x="4" y="14" width="162" height="92" rx="4"/>
+    <rect class="oled-screen" x="10" y="22" width="150" height="76" rx="2"/>${[0, 1, 2, 3].map((i) => chars(lines[i], 40 + i * 17)).join('')}`;
+}
+
+export const TECLAS = ['1', '2', '3', 'A', '4', '5', '6', 'B', '7', '8', '9', 'C', '*', '0', '#', 'D'];
+
+function keypadGlyph() {
+  const keys = TECLAS.map((key, i) => {
+    const x = 14 + (i % 4) * 26;
+    const y = 30 + Math.floor(i / 4) * 28;
+    return `<rect x="${x}" y="${y}" width="22" height="22" rx="3"/><text class="glyph-text" x="${x + 11}" y="${y + 15}" text-anchor="middle">${xml(key)}</text>`;
+  }).join('');
+  return `<path d="M15 0 V18 M40 0 V18 M65 0 V18 M90 0 V18 M115 0 V18"/><rect x="6" y="18" width="118" height="128" rx="4"/>${keys}`;
+}
+
 /** Ángulos de un servo: los de su configuración o los del catálogo. */
 export function servoAngles(component) {
   const def = definition(component.type).servo;
@@ -207,14 +234,21 @@ export function servoAngles(component) {
   return { off: clean(component.config.angles?.off, def.off), on: clean(component.config.angles?.on, def.on) };
 }
 
-/** Los dos renglones de una pantalla LCD: los de su configuración o los del catálogo. */
+/** Renglones de una pantalla (2 en la LCD, 4 en la OLED): los de su configuración o los del catálogo. */
 export function lcdLines(component) {
-  const lines = Array.isArray(component.config.lines) ? component.config.lines : definition(component.type).lcd.lines;
-  return [0, 1].map((i) => String(lines[i] ?? ''));
+  const def = definition(component.type);
+  const base = (def.lcd ?? def.oled).lines;
+  const lines = Array.isArray(component.config.lines) ? component.config.lines : base;
+  return base.map((_, i) => String(lines[i] ?? ''));
 }
+
+/** Columnas de una pantalla: 16 en la LCD, 21 en la OLED. */
+export const displayCols = (component) => (definition(component.type).oled ? OLED_COLS : 16);
 
 export const UNO_DIGITAL = Array.from({ length: 14 }, (_, i) => `D${i}`);
 export const UNO_ANALOG = Array.from({ length: 6 }, (_, i) => `A${i}`);
+// GPIO que saca la ESP32-S3 Super Mini en sus orillas.
+export const ESP32_GPIO = Array.from({ length: 13 }, (_, i) => `G${i + 1}`);
 
 export const CATALOG = [
   {
@@ -609,6 +643,75 @@ export const CATALOG = [
     note: 'Dos renglones de 16 caracteres con solo 4 cables: en el Arduino Uno, SDA va a A4 y SCL a A5. Necesita la librería LiquidCrystal_I2C (instálala desde el Administrador de bibliotecas). Escribe su texto en Selección; {A0} o {D2} muestran la lectura de ese pin.',
     lcd: { lines: ['Hola, Rangokit', ''] },
     needsPower: true,
+  },
+
+  {
+    type: 'esp32-s3-supermini', name: 'ESP32-S3 Super Mini', prefix: 'MCU', category: 'control',
+    systems: ['arduino'], w: 160, h: 230,
+    ports: [
+      ...ESP32_GPIO.slice(0, 7).map((id, i) => P(id, id, 'l', 34 + i * 28, 'elec', 'pin', { pin: true, v33: true })),
+      ...ESP32_GPIO.slice(7).map((id, i) => P(id, id, 'r', 34 + i * 28, 'elec', 'pin', { pin: true, v33: true })),
+      P('3V3', '3V3', 't', 40, 'elec', '3v3', { role: 'supply+' }),
+      P('5V', '5V', 't', 80, 'elec', '5v', { role: 'supply+' }),
+      P('GND', 'GND', 't', 120, 'elec', 'comun', { role: 'gnd' }),
+    ],
+    glyph: '<rect x="20" y="14" width="120" height="200" rx="6"/><rect x="62" y="196" width="36" height="22" rx="4"/><rect x="48" y="60" width="64" height="64" rx="3"/><text class="glyph-text" x="80" y="88" text-anchor="middle">ESP32</text><text class="glyph-text" x="80" y="104" text-anchor="middle">S3</text><text class="glyph-text" x="80" y="160" text-anchor="middle">Super Mini</text>',
+    note: 'ESP32-S3 con WiFi, 4 MB de flash y USB-C. Sus pines trabajan a 3.3 V y NO toleran 5 V. El bus I2C y el puerto serie se ponen en casi cualquier pin (se eligen en el programa); G1 a G10 leen valores analógicos. En el Arduino IDE es la placa «ESP32S3 Dev Module».',
+    board: 'esp32s3',
+  },
+  {
+    type: 'oled-i2c', name: 'Pantalla OLED 1.3" 128×64 I2C', prefix: 'OLED', category: 'senalizacion',
+    systems: ['arduino'], w: 170, h: 110,
+    ports: [
+      P('GND', 'GND', 't', 30, 'elec', 'comun'), P('VCC', 'VCC', 't', 60, 'elec', '5v'),
+      P('SCL', 'SCL', 't', 90, 'elec', '5v', { io: 'scl' }), P('SDA', 'SDA', 't', 120, 'elec', '5v', { io: 'sda' }),
+    ],
+    glyph: oledGlyph(['      12:00:00', '', 'Huella: 7', '']),
+    note: 'Pantalla de 128×64 puntos: SH1106 en las de 1.3" y SSD1306 en las de 0.96". Funciona con 3.3 o 5 V; con un ESP32, aliméntala con 3.3 V. Muestra 4 renglones de 21 caracteres con la librería U8g2. Escribe su texto en Selección: {HORA} y {FECHA} vienen del DS3231, {HUELLA} del lector, {TECLA} del teclado y {G4} la lectura de un pin.',
+    oled: { lines: ['{HORA}', '{FECHA}', 'Huella: {HUELLA}', 'Tecla: {TECLA}'] },
+    needsPower: true,
+    power: ['3v3', '5v'],
+  },
+  {
+    type: 'teclado-4x4-i2c', name: 'Teclado 4×4 con módulo PCF8574 (I2C)', prefix: 'S', category: 'mando',
+    systems: ['arduino'], w: 130, h: 150,
+    ports: [
+      P('VCC', 'VCC', 't', 15, 'elec', '5v'), P('GND', 'GND', 't', 40, 'elec', 'comun'),
+      P('SDA', 'SDA', 't', 65, 'elec', '5v', { io: 'sda' }), P('SCL', 'SCL', 't', 90, 'elec', '5v', { io: 'scl' }),
+      P('INT', 'INT', 't', 115, 'elec', '5v', { io: 'signal', activeLow: true, openDrain: true }),
+    ],
+    glyph: keypadGlyph(),
+    note: 'Las 16 teclas se leen por I2C con un PCF8574, así que solo ocupa SDA y SCL. INT baja a LOW al presionar una tecla, para que el programa lea el teclado solo cuando hace falta. Dirección 0x20 (0x38 si el chip es PCF8574A). Filas en P0 a P3 y columnas en P4 a P7. En la simulación, las teclas se presionan en la pestaña Ejecución.',
+    keypad: TECLAS,
+    needsPower: true,
+    power: ['3v3', '5v'],
+  },
+  {
+    type: 'rtc-ds3231', name: 'Reloj de tiempo real DS3231 (I2C)', prefix: 'U', category: 'control',
+    systems: ['arduino'], w: 120, h: 70,
+    ports: [
+      P('VCC', 'VCC', 't', 15, 'elec', '5v'), P('GND', 'GND', 't', 45, 'elec', 'comun'),
+      P('SDA', 'SDA', 't', 75, 'elec', '5v', { io: 'sda' }), P('SCL', 'SCL', 't', 105, 'elec', '5v', { io: 'scl' }),
+    ],
+    glyph: '<path d="M15 0 V16 M45 0 V16 M75 0 V16 M105 0 V16"/><rect x="5" y="16" width="110" height="48" rx="3"/><circle cx="34" cy="40" r="14"/><path d="M34 32 V40 H41"/><text class="glyph-text" x="80" y="44" text-anchor="middle">DS3231</text>',
+    note: 'Guarda la fecha y la hora con su pila aunque se vaya la luz; se atrasa o adelanta unos 2 minutos al año. Funciona con 3.3 o 5 V y comparte el bus I2C con la pantalla. Se lee con la librería RTClib. En una pantalla, {HORA} y {FECHA} muestran su hora.',
+    rtc: true,
+    needsPower: true,
+    power: ['3v3', '5v'],
+  },
+  {
+    type: 'huella-serial', name: 'Sensor de huella R503 (simulado por serial)', prefix: 'B', category: 'sensores',
+    systems: ['arduino'], w: 140, h: 80,
+    ports: [
+      P('VCC', 'VCC', 't', 15, 'elec', '3v3'), P('GND', 'GND', 't', 40, 'elec', 'comun'),
+      P('TX', 'TX', 't', 65, 'elec', '5v', { io: 'uart-tx' }), P('RX', 'RX', 't', 90, 'elec', '5v', { io: 'uart-rx' }),
+      P('WAKEUP', 'WAKEUP', 't', 115, 'elec', '5v', { io: 'signal' }),
+    ],
+    glyph: '<path d="M15 0 V18 M40 0 V18 M65 0 V18 M90 0 V18 M115 0 V18"/><rect x="6" y="18" width="128" height="56" rx="6"/><circle cx="70" cy="46" r="22"/><circle cx="70" cy="46" r="15"/><path d="M62 50 q8 -14 16 0 M65 54 q5 -9 10 0"/>',
+    note: 'Lector de huella R503 con anillo de luz. Funciona con 3.3 V: con 5 V se daña. TX del sensor va a un pin que recibe (RX) del microcontrolador y RX a otro que transmite (TX). WAKEUP se activa mientras hay un dedo encima. En la simulación no hay sensor: escribe el número de huella en la pestaña Ejecución, como en el monitor serie del firmware del reloj checador (H7 = huella 7, H? = no registrada).',
+    fingerprint: true,
+    needsPower: true,
+    power: ['3v3'],
   },
 ];
 

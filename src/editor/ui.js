@@ -1,11 +1,11 @@
 // Interfaz del editor de proyectos: lista de proyectos, catálogo, plano, propiedades y panel de Arduino.
-import { SYSTEMS, CATEGORIES, LED_COLORS, definition, filterCatalog, placePort, rotatedSize, glyphTransform, ledColor, segmentGlyph, servoGlyph, lcdGlyph, servoAngles, lcdLines } from './catalog.js';
+import { SYSTEMS, CATEGORIES, LED_COLORS, definition, filterCatalog, placePort, rotatedSize, glyphTransform, ledColor, segmentGlyph, servoGlyph, lcdGlyph, oledGlyph, servoAngles, lcdLines, displayCols } from './catalog.js';
 import { createProject, addComponent, removeComponent, connect, removeLink, reviewWiring, parseProject, keyOf } from './project.js';
 import { boards, pinRows, reviewArduino, generateSketch, PIN_MODES, CONDITIONS, ACTIONS, RANGES, isInput, isOutput, isMeasured, lcdClean } from './arduino.js';
 import { COMMON_OHMS, formatOhms } from './calc.js';
 import { TEMPLATES, buildTemplate, matchProblem, analyzeProject, templateSteps, missingFor, learningSummary } from './rango.js';
 import { SEARCH, searchProjects, rankRepos } from './web.js';
-import { createSim, advance, press, toggle, setValue, view, interaction, SIM } from './sim.js';
+import { createSim, advance, press, toggle, setValue, pressKey, fingerprint, view, interaction, SIM } from './sim.js';
 import { cylinderGlyph, param } from './catalog.js';
 import { tankGlyph } from './catalog-energia.js';
 import { reviewEnergy, energyText, setEnv, ENV_CONTROLS, ESCALAS, ENERGY, ENERGY_SIMPLIFICATIONS, fmtW, fmtWh, windAtHeight } from './energia.js';
@@ -531,6 +531,7 @@ function renderCanvas() {
     let glyph = def.glyph;
     if (component.type === 'servo') glyph = servoGlyph(servoAngles(component).off);
     if (component.type === 'lcd-i2c') glyph = lcdGlyph(lcdLines(component).map(lcdClean));
+    if (component.type === 'oled-i2c') glyph = oledGlyph(lcdLines(component).map(lcdClean));
     if (component.type === 'tanque') glyph = tankGlyph(param(component, 'inicio'));
     let state = '';
     let hint = 'Clic derecho para más opciones.';
@@ -550,6 +551,9 @@ function renderCanvas() {
         extra = `${Math.round(live.angle)}°`;
       }
       if (component.type === 'lcd-i2c') glyph = lcdGlyph(live.text);
+      if (component.type === 'oled-i2c') glyph = oledGlyph(live.text);
+      if (def.keypad && live.key) extra = `tecla ${live.key}`;
+      if (def.fingerprint && live.finger) extra = live.finger === '?' ? 'huella no registrada' : `huella ${live.finger}`;
       if (component.type === 'display-7seg') glyph = segmentGlyph(live.energized);
       if (component.type === 'led-rgb') {
         // El color que se ve es la mezcla de los LED encendidos.
@@ -567,7 +571,9 @@ function renderCanvas() {
       const energy = energyText(ed.sim, component);
       if (energy) extra = energy;
       if (component.type === 'tanque') glyph = tankGlyph((live.litros / param(component, 'capacidad')) * 100);
-      hint = mode === 'hold' ? 'Mantén presionado para accionarlo.' : mode === 'toggle' ? 'Haz clic para accionarlo o liberarlo.' : mode === 'slider' ? 'Muévelo en la pestaña Ejecución.' : '';
+      hint = mode === 'hold' ? 'Mantén presionado para accionarlo.' : mode === 'toggle' ? 'Haz clic para accionarlo o liberarlo.'
+        : mode === 'slider' ? 'Muévelo en la pestaña Ejecución.' : mode === 'keypad' ? 'Presiona sus teclas en la pestaña Ejecución.'
+          : mode === 'serial' ? 'Escribe el número de huella en la pestaña Ejecución.' : '';
     }
     return `<g class="ed-comp${selected('component', component.id) ? ' selected' : ''}${flagged.has(component.id) ? ' flagged' : ''}${color ? ' led' : ''}${state}"
       data-comp="${component.id}" transform="translate(${component.x} ${component.y})" tabindex="0" role="button"
@@ -607,9 +613,11 @@ function servoFields(component) {
 
 function lcdFields(component) {
   const lines = lcdLines(component);
-  return `<label class="field">Renglón 1<input id="ed-lcd-0" value="${esc(lines[0])}" maxlength="40"></label>
-    <label class="field">Renglón 2<input id="ed-lcd-1" value="${esc(lines[1])}" maxlength="40"></label>
-    <p class="tip">Cada renglón muestra 16 caracteres. Escribe {A0}, {D2} u otro pin entre llaves para mostrar su lectura. La pantalla no tiene acentos ni ñ: se escriben con la letra simple.</p>`;
+  const oled = Boolean(definition(component.type).oled);
+  return `${lines.map((line, i) => `<label class="field">Renglón ${i + 1}<input id="ed-lcd-${i}" value="${esc(line)}" maxlength="40"></label>`).join('')}
+    <p class="tip">Cada renglón muestra ${displayCols(component)} caracteres. Escribe ${oled ? '{G4}' : '{A0}, {D2}'} u otro pin entre llaves para mostrar su lectura.
+      Con los módulos conectados a la placa también puedes usar {HORA} y {FECHA} (reloj DS3231), {HUELLA} (lector de huella) y {TECLA} (teclado).
+      La pantalla no tiene acentos ni ñ: se escriben con la letra simple.</p>`;
 }
 
 function resistorFields(component) {
@@ -809,7 +817,10 @@ const SIMPLIFICATIONS = `
       <li>La protoboard une por dentro cada columna de 5 orificios y cada riel. Los componentes se conectan a ella con cables.</li>
       <li>El ultrasónico entrega la distancia que pongas con su control deslizante. Sin VCC, GND o Trig lee 400 cm, como si no hubiera eco.</li>
       <li>Un servo gira a 600° por segundo, como un SG90 sin carga. No modela peso en el brazo ni falta de corriente.</li>
-      <li>La pantalla muestra su texto si tiene VCC, GND, SDA en A4 y SCL en A5. No revisa la dirección I2C ni el contraste.</li>
+      <li>Las pantallas muestran su texto si tienen VCC, GND y el bus I2C de la placa (A4 y A5 en el Arduino Uno; en el ESP32, los pines que elijas). No revisa la dirección I2C ni el contraste.</li>
+      <li>3.3 V se simula como nivel alto, igual que 5 V. La pestaña Revisión es la que avisa si llegan 5 V a un pin o módulo de 3.3 V.</li>
+      <li>El lector de huella no lee dedos: escribes el número de huella, como en el monitor serie del firmware. WAKEUP se activa 1 s con cada huella y el teclado baja INT 150 ms con cada tecla.</li>
+      <li>El reloj DS3231 da la hora de tu computadora más el tiempo simulado.</li>
       ${ENERGY_SIMPLIFICATIONS.map((t) => `<li>${t}</li>`).join('')}
     </ul>
     <p class="tip">Que funcione aquí no garantiza que funcione el circuito real. Revisa siempre antes de energizar.</p>
@@ -843,6 +854,17 @@ function renderRunPanel(panel) {
     const out = [];
     if (mode === 'hold') out.push(`<button type="button" class="hold" data-hold="${c.id}" aria-pressed="false">${mod ? `${esc(c.label)}: simular ${esc(mod.label)}` : `Mantén ${esc(c.label)}`}</button>`);
     if (mode === 'toggle') out.push(`<button type="button" data-action="sim-toggle" data-id="${c.id}" aria-pressed="false">${esc(c.label)}: ${c.type === 'paro-emergencia' ? 'oprimir' : 'accionar'}</button>`);
+    if (mode === 'keypad') {
+      out.push(`<fieldset class="keypad"><legend>${esc(c.label)}: teclado · última <span id="run-key-${c.id}">—</span></legend>
+        ${definition(c.type).keypad.map((key) => `<button type="button" data-action="sim-key" data-id="${c.id}" data-key="${esc(key)}" aria-label="Tecla ${esc(key)} de ${esc(c.label)}">${esc(key)}</button>`).join('')}</fieldset>`);
+    }
+    if (mode === 'serial') {
+      out.push(`<form class="serial" data-finger="${c.id}">
+        <label class="field">${esc(c.label)}: huella por serial · última <span id="run-finger-${c.id}">—</span>
+          <input id="run-serial-${c.id}" data-sim="serial" autocomplete="off" placeholder="7, H7 o ?" maxlength="5"></label>
+        <button type="submit">Poner dedo</button>
+        <p class="serial-msg" id="run-serial-msg-${c.id}" role="status" aria-live="polite"></p></form>`);
+    }
     // Un componente puede tener varias lecturas analógicas, como los dos ejes del joystick.
     for (const a of definition(c.type).analog ?? []) {
       const value = ed.sim.parts.get(c.id).values[a.port];
@@ -940,6 +962,11 @@ function updateRunPanel() {
     if (toggleButton) toggleButton.setAttribute('aria-pressed', String(part.toggled));
     const hold = document.querySelector(`[data-hold="${c.id}"]`);
     if (hold) hold.setAttribute('aria-pressed', String(part.pressed));
+    const key = $(`run-key-${c.id}`);
+    if (key && key.textContent !== (part.key || '—')) key.textContent = part.key || '—';
+    const finger = $(`run-finger-${c.id}`);
+    const fingerText = part.finger ? (part.finger === '?' ? 'no registrada' : part.finger) : '—';
+    if (finger && finger.textContent !== fingerText) finger.textContent = fingerText;
   }
   for (const b of sim.boards) {
     for (const r of b.rows) {
@@ -947,7 +974,7 @@ function updateRunPanel() {
       if (!cell) continue;
       const level = b.levels.get(r.id);
       const value = b.values?.get?.(r.id);
-      const special = { analog: String(value ?? 0), distance: `${value ?? 0} cm`, servo: `${value ?? 0}°`, trig: 'pulsos', i2c: 'I2C' }[r.mode];
+      const special = { analog: String(value ?? 0), distance: `${value ?? 0} cm`, servo: `${value ?? 0}°`, trig: 'pulsos', i2c: 'I2C', uart: 'serie' }[r.mode];
       cell.textContent = special ?? `${level ?? '—'}${value === true || (r.mode === 'output' && b.state.get(r.id)) ? ' · activa' : ''}`;
       cell.className = (special ? false : level === r.active) ? 'on' : '';
     }
@@ -1116,7 +1143,7 @@ function renderInspector() {
       </label>` : ''}
       ${def.value ? resistorFields(component) : ''}
       ${def.servo ? servoFields(component) : ''}
-      ${def.lcd ? lcdFields(component) : ''}
+      ${def.lcd || def.oled ? lcdFields(component) : ''}
       ${def.energy?.params ? paramFields(component) : ''}
       <h4 class="label">Conexiones</h4>
       ${own.length ? `<ul class="plain">${own.join('')}</ul>` : '<p class="tip">Sin conexiones. Toca uno de sus puertos y luego otro puerto.</p>'}
@@ -1955,6 +1982,10 @@ function bindEditor() {
       if (ed.sim) toggle(ed.sim, target.dataset.id);
       return;
     }
+    if (action === 'sim-key') {
+      if (ed.sim) pressKey(ed.sim, target.dataset.id, target.dataset.key);
+      return;
+    }
     if (action === 'feedback-yes') {
       const result = matchProblem(ed.project.problem, ed.learned);
       if (result?.best) learn(ed.project.problem, result.best.template.id);
@@ -2133,6 +2164,36 @@ function bindEditor() {
 
   root.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (event.target.dataset.finger && ed.sim) {
+      const id = event.target.dataset.finger;
+      const input = $(`run-serial-${id}`);
+      const msg = $(`run-serial-msg-${id}`);
+      const c = ed.project.components.find((x) => x.id === id);
+      const part = ed.sim.parts.get(id);
+      const show = (text, kind) => {
+        msg.textContent = text;
+        msg.className = `serial-msg ${kind}`;
+        setStatus(text, kind === 'ok' ? '' : 'warn');
+      };
+      const typed = input.value.trim();
+      if (!part.powered) {
+        show(part.overvolt ? `✗ ${c.label} está conectado a 5 V y no funciona: conecta su VCC al 3V3.` : `✗ ${c.label} no tiene VCC a 3.3 V y GND: no puede leer huellas.`, 'fail');
+      } else if (!fingerprint(ed.sim, id, typed)) {
+        show(typed ? `✗ «${typed}» no es una huella: escribe un número (7 o H7) o ? para una huella no registrada.`
+          : 'Escribe el número de huella (7 o H7) o ? para una huella no registrada, y presiona Enter.', 'fail');
+      } else if (!part.uartOk) {
+        show(`⚠ ${c.label} detecta el dedo (WAKEUP se activa 1 s), pero el dato no llega a la placa: conecta su TX y RX a dos pines.`, 'warn');
+        input.value = '';
+      } else if (part.finger === '?') {
+        show(`✓ Enviado: ${c.label} leyó una huella no registrada. WAKEUP se activó 1 s y la placa recibió «?».`, 'ok');
+        input.value = '';
+      } else {
+        show(`✓ Huella ${part.finger} reconocida por ${c.label}. WAKEUP se activó 1 s y la placa recibió el número por serie.`, 'ok');
+        input.value = '';
+      }
+      input.focus();
+      return;
+    }
     if (event.target.id === 'atlas-form') {
       const input = $('atlas-input');
       const text = input.value;
@@ -2165,7 +2226,8 @@ function bindEditor() {
       if (target.dataset.atlas === 'voz' && !target.checked) atlasQuiet();
       return;
     }
-    if (ed.sim && !['ed-problem', 'ed-web-terms', 'ed-file', 'ed-search', 'ed-category'].includes(target.id) && !target.dataset.pot && !target.dataset.env && !target.dataset.live) {
+    // Los controles de la simulación (data-sim, data-pot…) no editan el proyecto: no la detienen.
+    if (ed.sim && !['ed-problem', 'ed-web-terms', 'ed-file', 'ed-search', 'ed-category'].includes(target.id) && !target.dataset.pot && !target.dataset.env && !target.dataset.live && !target.dataset.sim) {
       stopSim('Detuve la simulación para que puedas editar.');
     }
     if (target.dataset.pot) return;
@@ -2235,10 +2297,10 @@ function bindEditor() {
         setStatus('El ángulo debe estar entre 0° y 180°.', 'warn');
         target.value = servoAngles(component)[target.id === 'ed-servo-on' ? 'on' : 'off'];
       }
-    } else if (target.id === 'ed-lcd-0' || target.id === 'ed-lcd-1') {
+    } else if (/^ed-lcd-\d$/.test(target.id)) {
       const component = ed.project.components.find((c) => c.id === ed.selected?.id);
       const lines = lcdLines(component);
-      lines[target.id === 'ed-lcd-1' ? 1 : 0] = target.value.slice(0, 40);
+      lines[Number(target.id.slice(-1))] = target.value.slice(0, 40);
       component.config.lines = lines;
       touch();
       refresh();

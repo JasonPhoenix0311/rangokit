@@ -111,6 +111,17 @@ export function model(component) {
       box(w * 0.7, 0.08, 0.06, 0.05, 0.1, -d * 0.4, COLORS.black), box(w * 0.5, 0.08, 0.06, 0.1, 0.1, d * 0.4, COLORS.black),
       box(0.22, 0.12, 0.2, -w * 0.42, 0.12, -d * 0.2, COLORS.chrome), box(0.4, 0.04, 0.14, 0.05, 0.08, 0, COLORS.black),
       cyl(0.02, 0.02, w * 0.3, 0.07, -d * 0.2, 'y', COLORS.green, { role: 'lamp', lamp: COLORS.green, always: true })];
+    case 'esp32-s3-supermini': return [box(w * 0.75, 0.04, d * 0.9, 0, 0.04, 0, COLORS.dark),
+      box(w * 0.4, 0.05, w * 0.4, 0, 0.08, -d * 0.1, COLORS.metal, { metal: 0.6 }), box(0.18, 0.08, 0.12, 0, 0.09, d * 0.42, COLORS.chrome),
+      cyl(0.02, 0.02, w * 0.25, 0.07, d * 0.25, 'y', COLORS.red, { role: 'lamp', lamp: COLORS.red, always: true })];
+    case 'oled-i2c': return [box(w * 0.9, 0.04, d * 0.85, 0, 0.04, 0.05, COLORS.blue), box(w * 0.82, 0.05, d * 0.6, 0, 0.08, 0.08, COLORS.black, { role: 'lamp', lamp: COLORS.glass, glass: true })];
+    case 'teclado-4x4-i2c': return [box(w * 0.9, 0.02, d * 0.85, 0, 0.02, 0.05, COLORS.black),
+      ...[0, 1, 2, 3].flatMap((r) => [0, 1, 2, 3].map((col) => box(0.16, 0.03, 0.16, (col - 1.5) * 0.24, 0.045, (r - 1.2) * 0.26, r < 3 && col < 3 ? COLORS.white : COLORS.blue))),
+      box(0.4, 0.06, 0.18, 0, 0.05, -d * 0.45, COLORS.blue)];
+    case 'rtc-ds3231': return [box(w * 0.9, 0.04, d * 0.8, 0, 0.04, 0.05, COLORS.blue), cyl(0.13, 0.05, -w * 0.2, 0.09, 0.05, 'y', COLORS.chrome, { metal: 0.8 }),
+      box(0.2, 0.05, 0.16, w * 0.2, 0.08, 0.05, COLORS.black)];
+    case 'huella-serial': return [cyl(0.24, 0.16, 0, 0.08, 0.05, 'y', COLORS.dark, { metal: 0.5 }), cyl(0.2, 0.02, 0, 0.17, 0.05, 'y', COLORS.blue, { role: 'lamp', lamp: COLORS.blue }),
+      cyl(0.16, 0.025, 0, 0.175, 0.05, 'y', COLORS.black)];
     case 'protoboard': return [box(w * 0.98, 0.06, d * 0.98, 0, 0.03, 0, COLORS.white)];
     case 'motor-dc': return [...machine(COLORS.metal, 0.35), cyl(0.03, 0.2, 0.22, 0.3, 0, 'x', COLORS.chrome, { role: 'shaft', axisSpin: 'x' })];
     case 'motor-ca': case 'motor-cd': return [...machine(t === 'motor-ca' ? COLORS.blue : COLORS.navy), cyl(0.04, 0.25, 0.32, 0.3, 0, 'x', COLORS.chrome, { role: 'shaft', axisSpin: 'x' })];
