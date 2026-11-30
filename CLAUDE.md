@@ -24,6 +24,7 @@ Ejecuta ambos antes de dar un cambio por terminado.
 - `src/account.js` (cliente de la cuenta de docente, sin DOM) y `src/account-ui.js` (botón y diálogo). El servidor es el de Phoenix Office: rutas `/fenix/v1/rangokit/*` en el repositorio Phoenix-Office.
 - `src/plans.js`: configuración central de planes, consulta del plan de una cuenta (`planOf`, `includes`, `canUse`) y migración del campo `plan`. `src/plans-page.js` y `src/plans.css` generan la página estática `/planes`. No hay cobros: toda función nueva de pago se declara con `available: false`.
 - `scripts/build.mjs`: une todo en un solo HTML y genera `dist/planes/index.html`. Cada módulo queda en su propio ámbito; un archivo nuevo se agrega a `MODULES` después de sus dependencias.
+- `src/marca/`: logo de Rangokit. `rangokit-logo.png` (512 px, fondo transparente) es la versión de trabajo y `rangokit-logo-original.png` el archivo original. El build incrusta `favicon.png` y `logo-encabezado.png` en el HTML (página principal y `/planes`) y copia a `dist/` `apple-touch-icon.png` y `og-rangokit.png` (vista previa al compartir, con dirección absoluta tomada de `homepage` en `package.json`).
 - `test/`: pruebas del motor y del editor.
 
 ## Reglas del proyecto

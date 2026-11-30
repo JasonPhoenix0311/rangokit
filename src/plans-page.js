@@ -30,7 +30,8 @@ function planCard(plan) {
 }
 
 // `source` es el enlace al código fuente que pide la AGPL, igual que en la página principal.
-export function renderPlansPage({ styles = '', source = '' } = {}) {
+// `marca` son las etiquetas del ícono y `logo` la imagen del encabezado; las arma el build.
+export function renderPlansPage({ styles = '', source = '', marca = '', logo = '' } = {}) {
   const alwaysFree = ALWAYS_FREE.map((id) => escape(FEATURES[id].name.toLowerCase())).join(', ');
   return `<!doctype html>
 <html lang="es-MX">
@@ -39,12 +40,14 @@ export function renderPlansPage({ styles = '', source = '' } = {}) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Planes · Rangokit</title>
 <meta name="description" content="Planes de Rangokit para estudiantes, docentes y escuelas. ${escape(PRICING_NOTICE)}">
+${marca}
 <style>${styles}</style>
 </head>
 <body>
 <div class="app plans-page">
   <header class="top">
     <div class="brand">
+      ${logo ? `<img class="logo" src="${logo}" alt="" width="48" height="48">` : ''}
       <p class="wordmark">Rangokit</p>
       <p class="sheet-id">Planes</p>
     </div>

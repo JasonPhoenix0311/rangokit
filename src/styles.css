@@ -75,6 +75,8 @@ b { font-weight: 700; }
 }
 
 .top { display: flex; flex-wrap: wrap; gap: 8px 26px; align-items: end; }
+.brand:has(> .logo) { display: grid; grid-template-columns: auto auto; column-gap: 10px; align-items: center; justify-content: start; }
+.brand .logo { grid-row: span 2; width: 48px; height: 48px; }
 .wordmark { font-family: var(--display); font-weight: 700; font-size: 34px; line-height: 1; letter-spacing: .01em; }
 .sheet-id { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 3px; }
 .top-links { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }

@@ -64,7 +64,24 @@ const repo = (typeof pkg.repository === 'string' ? pkg.repository : pkg.reposito
 if (!repo) console.warn('Aviso: package.json no tiene "repository"; la página saldrá sin enlace al código fuente.');
 const source = repo ? ` <a href="${repo}">Consulta el código fuente</a>.` : '';
 
+// Logo: el favicon y el del encabezado van dentro del HTML (la página es un solo archivo);
+// el ícono de celular y la imagen para compartir se copian junto a la página.
+const dataUri = async (path) => `data:image/png;base64,${(await readFile(new URL(path, root))).toString('base64')}`;
+const favicon = await dataUri('src/marca/favicon.png');
+const logo = await dataUri('src/marca/logo-encabezado.png');
+const homepage = (pkg.homepage ?? '').replace(/\/?$/, '/');
+const marca = (base) => [
+  `<link rel="icon" type="image/png" href="${favicon}">`,
+  `<link rel="apple-touch-icon" href="${base}apple-touch-icon.png">`,
+  '<meta name="theme-color" content="#2b353d">',
+  '<meta property="og:site_name" content="Rangokit">',
+  `<meta property="og:description" content="${pkg.description}">`,
+  ...(homepage === '/' ? [] : [`<meta property="og:image" content="${homepage}og-rangokit.png">`]),
+].join('\n');
+
 const html = (await read('src/index.template.html'))
+  .replace('<!--__MARCA__-->', () => marca(''))
+  .replace('__LOGO__', () => logo)
   .replace('/*__STYLES__*/', () => '\n' + STYLES)
   .replace('<!--__SOURCE__-->', () => source)
   .replace('/*__SCRIPT__*/', () => `\n(() => {\n${script}\n})();\n`);
@@ -77,11 +94,13 @@ console.log(`dist/index.html: ${(html.length / 1024).toFixed(1)} KB`);
 await mkdir(new URL('dist/vendor/', root), { recursive: true });
 for (const file of ['three.module.min.js', 'THREE-LICENSE.txt']) await copyFile(new URL(`vendor/${file}`, root), new URL(`dist/vendor/${file}`, root));
 console.log('dist/vendor/three.module.min.js copiado');
+for (const file of ['apple-touch-icon.png', 'og-rangokit.png']) await copyFile(new URL(`src/marca/${file}`, root), new URL(`dist/${file}`, root));
+console.log('dist/apple-touch-icon.png y dist/og-rangokit.png copiados');
 
 // Página pública de planes, estática y sin scripts. Se sirve en /planes/.
 const { renderPlansPage } = await import(new URL('src/plans-page.js', root));
 const plansStyles = (await Promise.all(['src/styles.css', 'src/plans.css'].map(read))).join('\n');
-const plansHtml = renderPlansPage({ styles: '\n' + plansStyles, source });
+const plansHtml = renderPlansPage({ styles: '\n' + plansStyles, source, marca: marca('../'), logo });
 await mkdir(new URL('dist/planes/', root), { recursive: true });
 await writeFile(new URL('dist/planes/index.html', root), plansHtml);
 console.log(`dist/planes/index.html: ${(plansHtml.length / 1024).toFixed(1)} KB`);
