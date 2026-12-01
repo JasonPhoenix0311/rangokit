@@ -14,6 +14,7 @@ import { startConversation, respond, say, normalizeConversation, userText } from
 import { createView3d } from './vista3d.js';
 import { TUTORIALS, tutorialOf, stepText, advanceTutorial, applyStep, canApply, stepTarget, isLiveStep } from './tutorial.js';
 import { quoteOf, quoteText, setPrice, setSetting, estimatedHours, formatMoney, QUOTE_NOTICE } from './cotizacion.js';
+import { SYMPTOMS, TIPOS, roleOf, startDiagnosis, currentQuestion, answer } from './diagnostico.js';
 
 const LEARN_KEY = 'rangokit.aprendizaje';
 const USEFUL_KEY = 'rangokit.utiles';
@@ -309,6 +310,7 @@ function openProject(id) {
   if (!ed.project) return;
   ed.view = 'edit';
   ed.selected = null;
+  ed.diag = null;
   ed.pending = null;
   ed.tab = 'componente';
   ed.board = null;
@@ -394,6 +396,7 @@ function renderEditor() {
           <button type="button" role="tab" data-action="tab" data-tab="rango" id="tab-rango">Rango</button>
           <button type="button" role="tab" data-action="tab" data-tab="ejecucion" id="tab-ejecucion">Ejecución</button>
           <button type="button" role="tab" data-action="tab" data-tab="cotizacion" id="tab-cotizacion">Cotización</button>
+          <button type="button" role="tab" data-action="tab" data-tab="diagnostico" id="tab-diagnostico">Diagnóstico</button>
         </div>
         <div id="ed-panel"></div>
       </aside>
@@ -1103,10 +1106,16 @@ function renderInspector() {
   $('tab-ejecucion').setAttribute('aria-pressed', String(ed.tab === 'ejecucion'));
   $('tab-cotizacion').setAttribute('aria-selected', String(ed.tab === 'cotizacion'));
   $('tab-cotizacion').setAttribute('aria-pressed', String(ed.tab === 'cotizacion'));
+  $('tab-diagnostico').setAttribute('aria-selected', String(ed.tab === 'diagnostico'));
+  $('tab-diagnostico').setAttribute('aria-pressed', String(ed.tab === 'diagnostico'));
 
   const panel = $('ed-panel');
   if (ed.tab === 'cotizacion') {
     renderQuote(panel);
+    return;
+  }
+  if (ed.tab === 'diagnostico') {
+    renderDiagnosis(panel, findings);
     return;
   }
   if (ed.tab === 'rango') {
@@ -1304,6 +1313,59 @@ function zoomToFit() {
   applyZoom();
   wrap.scrollLeft = (box.x0 - margin) * ed.zoom;
   wrap.scrollTop = (box.y0 - margin) * ed.zoom;
+}
+
+const GENERIC_SYMPTOMS = [{ id: 'no-funciona', label: 'No funciona' }];
+const symptomsFor = (role) => SYMPTOMS[role] ?? GENERIC_SYMPTOMS;
+
+/** Pestaña Diagnóstico: el usuario dice qué falla en su circuito real y Rangokit guía las mediciones. */
+function renderDiagnosis(panel, findings) {
+  const comps = ed.project.components.filter((c) => definition(c.type).ports.some((port) => port.kind === 'elec'));
+  if (!comps.length) {
+    panel.innerHTML = '<p class="tip">Arma tu circuito en el plano y aquí podrás diagnosticar qué falla cuando lo armes de verdad.</p>';
+    return;
+  }
+  const d = ed.diag ?? {};
+  const selected = ed.selected?.type === 'component' ? ed.selected.id : null;
+  const compId = comps.some((c) => c.id === d.comp) ? d.comp : comps.some((c) => c.id === selected) ? selected : comps[0].id;
+  const comp = comps.find((c) => c.id === compId);
+  const role = roleOf(ed.project, comp).role;
+  const symptoms = symptomsFor(role);
+  const symptom = symptoms.some((s) => s.id === d.symptom) ? d.symptom : symptoms[0].id;
+  const state = d.state && d.state.componentId === compId ? d.state : null;
+  const badge = (tipo) => `<span class="diag-tipo ${tipo}">${esc(TIPOS[tipo].label)}</span>`;
+  const q = state ? currentQuestion(ed.project, state) : null;
+  panel.innerHTML = `
+    <section class="ed-diag" aria-label="Diagnóstico del circuito real">
+      <p class="tip">¿Armaste el circuito y algo no funciona? Elige qué falla y Rangokit te guía con el multímetro para saber si la causa es <b>externa</b>, del <b>programa</b> o <b>interna de la tarjeta</b>.</p>
+      <label class="field">Componente que falla
+        <select id="diag-comp" data-diag="comp">${comps.map((c) => `<option value="${c.id}"${c.id === compId ? ' selected' : ''}>${esc(`${c.label} · ${definition(c.type).name}`)}</option>`).join('')}</select>
+      </label>
+      <label class="field">Qué pasa
+        <select id="diag-symptom" data-diag="symptom">${symptoms.map((s) => `<option value="${s.id}"${s.id === symptom ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select>
+      </label>
+      ${state ? '' : '<div class="runs"><button type="button" class="primary" data-action="diag-start">Empezar diagnóstico</button></div>'}
+      ${state ? `
+        ${state.checks.length ? `<h3 class="quote-sub">Lo que ya se ve en el diagrama</h3>
+        <ul class="diag-checks">${state.checks.map((c) => `<li>${badge(c.tipo)} <span>${c.segura ? '' : '<b>Posible:</b> '}${esc(c.text)}</span></li>`).join('')}</ul>
+        <p class="tip">Corrige primero lo que aparece aquí: son causas que se ven sin medir.</p>` : ''}
+        ${state.history.length ? `<ol class="diag-history">${state.history.map((h) => `<li><span>${esc(h.ask)}</span><b>${esc(h.answer)}</b></li>`).join('')}</ol>` : ''}
+        ${q ? `
+          <div class="diag-question">
+            <p class="label">Medición ${state.history.length + 1}</p>
+            <p>${esc(q.ask)}</p>
+            <div class="diag-options">${q.options.map((o, i) => `<button type="button" data-action="diag-answer" data-i="${i}">${esc(o)}</button>`).join('')}</div>
+          </div>` : ''}
+        ${state.result ? `
+          <div class="diag-result ${state.result.tipo}">
+            <p class="label">Resultado · ${badge(state.result.tipo)}</p>
+            <h3>${esc(state.result.titulo)}</h3>
+            <p>${esc(state.result.detalle)}</p>
+            <p><b>Qué hacer:</b> ${esc(state.result.accion)}</p>
+          </div>` : ''}
+        <div class="runs"><button type="button" data-action="diag-reset">${state.result ? 'Diagnosticar otra falla' : 'Empezar de nuevo'}</button></div>` : ''}
+      <p class="tip">Rangokit no ve tu circuito real: el resultado depende de lo que midas. Mide con el multímetro en voltaje de CD, con la punta negra en GND. Una falla interna de la tarjeta solo se concluye cuando las mediciones descartan todo lo demás.</p>
+    </section>`;
 }
 
 /** Pestaña Cotización: cuánto cuesta el sistema con sus componentes finales y cuánto cobrar por instalarlo. */
@@ -2211,6 +2273,17 @@ function bindEditor() {
       ed.tab = target.dataset.tab;
       renderInspector();
       if (updateTutorial()) renderTutorial();
+    } else if (action === 'diag-start') {
+      const comp = $('diag-comp')?.value;
+      const symptom = $('diag-symptom')?.value;
+      if (comp && symptom) ed.diag = { comp, symptom, state: startDiagnosis(ed.project, comp, symptom, review()) };
+      renderInspector();
+    } else if (action === 'diag-answer') {
+      ed.diag.state = answer(ed.project, ed.diag.state, Number(target.dataset.i));
+      renderInspector();
+    } else if (action === 'diag-reset') {
+      ed.diag = { comp: ed.diag?.comp, symptom: null, state: null };
+      renderInspector();
     } else if (action === 'quote-copy') {
       navigator.clipboard?.writeText(quoteText(ed.project)).then(() => setStatus('Cotización copiada: pégala en un correo o en WhatsApp.'), () => setStatus('No se pudo copiar la cotización.', 'warn'));
     } else if (action === 'focus') {
@@ -2299,6 +2372,11 @@ function bindEditor() {
 
   root.addEventListener('change', (event) => {
     const target = event.target;
+    if (target.dataset.diag) {
+      ed.diag = { comp: $('diag-comp')?.value, symptom: target.dataset.diag === 'symptom' ? target.value : null, state: null };
+      renderInspector();
+      return;
+    }
     if (target.dataset.quote) {
       if (target.dataset.quote === 'price') setPrice(ed.project, target.dataset.key, target.value);
       else setSetting(ed.project, target.dataset.quote, target.value);
@@ -2314,7 +2392,7 @@ function bindEditor() {
       return;
     }
     // Los controles de la simulación (data-sim, data-pot…) no editan el proyecto: no la detienen.
-    if (ed.sim && !['ed-problem', 'ed-web-terms', 'ed-file', 'ed-search', 'ed-category'].includes(target.id) && !target.dataset.pot && !target.dataset.env && !target.dataset.live && !target.dataset.sim && !target.dataset.quote) {
+    if (ed.sim && !['ed-problem', 'ed-web-terms', 'ed-file', 'ed-search', 'ed-category'].includes(target.id) && !target.dataset.pot && !target.dataset.env && !target.dataset.live && !target.dataset.sim && !target.dataset.quote && !target.dataset.diag) {
       stopSim('Detuve la simulación para que puedas editar.');
     }
     if (target.dataset.pot) return;

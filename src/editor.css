@@ -404,3 +404,25 @@ textarea {
 .quote-sum { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; }
 .quote-sum dd { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .quote-sum .strong { font-weight: 700; padding-top: 4px; border-top: 1px solid var(--line); }
+
+/* Diagnóstico del circuito real */
+.ed-diag { display: grid; gap: 12px; }
+.ed-diag select { width: 100%; }
+.diag-tipo { display: inline-block; font: 600 11px/1.2 var(--mono); padding: 2px 6px; border: 1px solid currentColor; white-space: nowrap; }
+.diag-tipo.externa { color: var(--air); }
+.diag-tipo.programa { color: var(--volt); }
+.diag-tipo.interna { color: var(--fault); }
+.diag-tipo.indeterminada { color: var(--muted); }
+.diag-checks { display: grid; gap: 8px; font-size: 13px; }
+.diag-checks li { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; }
+.diag-history { display: grid; gap: 6px; font-size: 12px; color: var(--muted); padding-left: 18px; }
+.diag-history li span { display: block; }
+.diag-history li b { color: var(--ink); font-weight: 600; }
+.diag-question { display: grid; gap: 8px; padding: 12px; background: var(--sheet); border: 1px solid var(--line); }
+.diag-options { display: grid; gap: 6px; }
+.diag-options button { text-align: left; }
+.diag-result { display: grid; gap: 6px; padding: 12px; background: var(--sheet); border: 1px solid var(--line); border-left: 4px solid var(--muted); }
+.diag-result.externa { border-left-color: var(--air); }
+.diag-result.programa { border-left-color: var(--volt); }
+.diag-result.interna { border-left-color: var(--fault); }
+.diag-result h3 { font-family: var(--display); font-weight: 600; font-size: 17px; }

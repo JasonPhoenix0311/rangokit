@@ -21,6 +21,7 @@ const MODULES = [
   'src/editor/project.js',
   'src/editor/cotizacion.js',
   'src/editor/arduino.js',
+  'src/editor/diagnostico.js',
   'src/editor/rango.js',
   'src/editor/web.js',
   'src/editor/energia.js',
